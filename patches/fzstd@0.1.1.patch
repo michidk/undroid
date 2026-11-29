@@ -1,0 +1,32 @@
+diff --git a/esm/index.mjs b/esm/index.mjs
+index 5d3c01b4130fdc4cdba432b9643bbd2a1ee04226..91bb455727463986a674a51959c4b1c89df20c91 100644
+--- a/esm/index.mjs
++++ b/esm/index.mjs
+@@ -513,8 +513,9 @@ var rzb = function (dat, st, out) {
+                 var ofc = oct.s[ost];
+                 var obtr = oct.n[ost];
+                 cbt = (spos -= ofc) >> 3;
+-                var ofp = 1 << ofc;
+-                var off = ofp + (((dat[cbt] | (dat[cbt + 1] << 8) | (dat[cbt + 2] << 16) | (dat[cbt + 3] << 24)) >>> (spos & 7)) & (ofp - 1));
++                var ofp = Math.pow(2, ofc);
++                // Offset bits can span five bytes for large windows.
++                var off = ofp + (Math.floor((dat[cbt] + dat[cbt + 1] * 256 + dat[cbt + 2] * 65536 + dat[cbt + 3] * 16777216 + (dat[cbt + 4] || 0) * 4294967296) / Math.pow(2, spos & 7)) % ofp);
+                 cbt = (spos -= mlb[mlc]) >> 3;
+                 var ml = mlbl[mlc] + (((dat[cbt] | (dat[cbt + 1] << 8) | (dat[cbt + 2] << 16)) >> (spos & 7)) & ((1 << mlb[mlc]) - 1));
+                 cbt = (spos -= llb[llc]) >> 3;
+diff --git a/lib/index.js b/lib/index.js
+index fc3a45d5dbf22d7512203c714019b0a8eb130ee6..359316974ff5f466ca9801e0aa1bb69ee80032b0 100644
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -514,8 +514,9 @@ var rzb = function (dat, st, out) {
+                 var ofc = oct.s[ost];
+                 var obtr = oct.n[ost];
+                 cbt = (spos -= ofc) >> 3;
+-                var ofp = 1 << ofc;
+-                var off = ofp + (((dat[cbt] | (dat[cbt + 1] << 8) | (dat[cbt + 2] << 16) | (dat[cbt + 3] << 24)) >>> (spos & 7)) & (ofp - 1));
++                var ofp = Math.pow(2, ofc);
++                // Offset bits can span five bytes for large windows.
++                var off = ofp + (Math.floor((dat[cbt] + dat[cbt + 1] * 256 + dat[cbt + 2] * 65536 + dat[cbt + 3] * 16777216 + (dat[cbt + 4] || 0) * 4294967296) / Math.pow(2, spos & 7)) % ofp);
+                 cbt = (spos -= mlb[mlc]) >> 3;
+                 var ml = mlbl[mlc] + (((dat[cbt] | (dat[cbt + 1] << 8) | (dat[cbt + 2] << 16)) >> (spos & 7)) & ((1 << mlb[mlc]) - 1));
+                 cbt = (spos -= llb[llc]) >> 3;

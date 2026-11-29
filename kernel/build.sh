@@ -97,6 +97,7 @@
 #                  Default 1
 #   KWEMU_STATS=1  build the UP library with -Dkwemu-stats into vendor/build/kwemu-stats
 #                  (what `stats` sets; ignored with KWEMU=)
+#   KW_KERNEL_CONFIG=file  additional checked Kconfig fragment (e.g. Android)
 #   JOBS=n         parallelism (default: nproc)
 #   KSRC=dir       kernel source tree, e.g. a git worktree (default: vendor/src/linux-wasm-kernel)
 #   KOUT=dir       UP kernel build output (default: vendor/build/kernel)
@@ -168,7 +169,14 @@ build_toolchain() {
 	if ! git -C "$src" log --oneline -3 | grep -q "linker scripts"; then
 		git_am "$src" "$root"/kernel/patches/llvm/*.patch
 	fi
-	if [ ! -f "$out/build.ninja" ]; then
+	if [ ! -f "$out/build.ninja" ] && [ -n "${KW_LLVM_DIR:-}" ]; then
+		# Reuse distribution LLVM libraries for a local lld-only build. The patched
+		# wasm linker is still built from the pinned source above.
+		cmake -G Ninja -S "$src/lld" -B "$out" -DCMAKE_BUILD_TYPE=Release \
+			-DLLVM_DIR="$KW_LLVM_DIR" -DLLVM_LINK_LLVM_DYLIB=ON \
+			-DCMAKE_C_COMPILER="$(real_bin clang)" -DCMAKE_CXX_COMPILER="$(real_bin clang++)" \
+			-DLLVM_USE_LINKER=lld -DLLVM_INCLUDE_TESTS=OFF
+	elif [ ! -f "$out/build.ninja" ]; then
 		cmake -G Ninja -S "$src/llvm" -B "$out" -DCMAKE_BUILD_TYPE=Release \
 			-DLLVM_ENABLE_PROJECTS=lld -DLLVM_TARGETS_TO_BUILD=WebAssembly \
 			-DLLVM_ENABLE_ASSERTIONS=ON -DCMAKE_C_COMPILER="$(real_bin clang)" -DCMAKE_CXX_COMPILER="$(real_bin clang++)" \
@@ -274,7 +282,7 @@ digest_files() {
 
 # kernel_stamps: export the fixed build stamps (KBUILD_BUILD_*; see the top
 # of this file), unless the environment has them. Both kernels of a tree get
-# the same ones, so their banners differ only in "SMP".
+# the same ones, including any additional config fragment.
 kernel_stamps() {
 	[ -z "${stamps_done:-}" ] || return 0
 	stamps_done=1
@@ -285,6 +293,11 @@ kernel_stamps() {
 			git -C "$ksrc" --no-optional-locks diff --binary HEAD
 			(cd "$ksrc" && git --no-optional-locks ls-files -z -o --exclude-standard | xargs -0r sha256sum)
 			digest_files "$root" src include build.zig build.zig.zon kernel/patches/llvm kernel/tools/fake-llvm
+			if [ -n "${KW_KERNEL_CONFIG:-}" ]; then
+				[ -f "$KW_KERNEL_CONFIG" ] || { echo "Missing kernel config: $KW_KERNEL_CONFIG" >&2; exit 1; }
+				echo "additional kernel config"
+				sha256sum < "$KW_KERNEL_CONFIG"
+			fi
 			echo "zig $("${zig:-zig}" version 2>/dev/null) jit ${KWEMU_JIT:-1} stats ${KWEMU_STATS:-0}"
 		} | sha256sum | cut -c1-12
 	)"
@@ -333,6 +346,7 @@ check_config() {
 # from the same tree, then lowered (vmlinux32.wasm).
 build_kernel() {
 	local variant="${1:-up}" out="$kout" frags=(kw_defconfig) f stale= kwemu
+	local extra="${KW_KERNEL_CONFIG:-}"
 	if [ "$variant" = smp ]; then
 		out="$kout_smp"
 		frags+=(kw_smp.config)
@@ -354,8 +368,18 @@ build_kernel() {
 	done
 	if [ -n "$stale" ]; then
 		"${make_cmd[@]}" "${frags[@]}"
-		check_config "$out" "${frags[@]}" || exit 1
 	fi
+	# Apply a separate bring-up fragment without modifying the upstream defconfig.
+	# Reconfigure every time one is requested so removed options cannot linger.
+	if [ -n "$extra" ]; then
+		extra="$(realpath "$extra")"
+		[ -f "$extra" ] || { echo "Missing kernel config: $extra" >&2; exit 1; }
+		"${make_cmd[@]}" "${frags[@]}"
+		bash "$ksrc/scripts/kconfig/merge_config.sh" -m -O "$out" "$out/.config" "$extra"
+		"${make_cmd[@]}" olddefconfig
+		frags+=("$extra")
+	fi
+	check_config "$out" "${frags[@]}" || exit 1
 	"${make_cmd[@]}" -j"$jobs" vmlinux
 	echo "kernel ($variant): $out/vmlinux"
 	lower_kernel "$out"

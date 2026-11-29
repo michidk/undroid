@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 Michael Lohr <michael@lohr.dev>
+name: Android browser images
+on:
+  workflow_call:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: packed
+        with:
+          path: vendor/android/web
+          key: android-packed-v1-${{ runner.os }}-${{ hashFiles('guest/android/images.json', 'guest/android/prepare-system.py', 'guest/android/pack-system.sh', 'guest/tools/erofs-utils*', 'guest/tools/erofs-utils-patches/**', 'guest/tools/pins.sh', '.github/workflows/android-images.yml') }}
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
+        if: steps.packed.outputs.cache-hit != 'true'
+        with:
+          version: 0.16.0
+      - uses: actions/cache/restore@v4
+        if: steps.packed.outputs.cache-hit != 'true'
+        id: erofs
+        with:
+          path: vendor/toolchain/erofs-utils
+          key: android-erofs-${{ hashFiles('guest/tools/erofs-utils.sh', 'guest/tools/erofs-utils-patches/**', 'guest/tools/pins.sh') }}
+      - run: bash guest/tools/erofs-utils.sh
+        if: steps.packed.outputs.cache-hit != 'true'
+      - uses: actions/cache/save@v4
+        if: steps.packed.outputs.cache-hit != 'true' && steps.erofs.outputs.cache-hit != 'true'
+        with:
+          path: vendor/toolchain/erofs-utils
+          key: android-erofs-${{ hashFiles('guest/tools/erofs-utils.sh', 'guest/tools/erofs-utils-patches/**', 'guest/tools/pins.sh') }}
+      - uses: actions/cache/restore@v4
+        if: steps.packed.outputs.cache-hit != 'true'
+        id: images
+        with:
+          path: vendor/android/system/*.zip
+          key: android-images-${{ hashFiles('guest/android/images.json') }}
+      - run: python3 guest/android/prepare-system.py
+        if: steps.packed.outputs.cache-hit != 'true'
+      - uses: actions/cache/save@v4
+        if: steps.packed.outputs.cache-hit != 'true' && steps.images.outputs.cache-hit != 'true'
+        with:
+          path: vendor/android/system/*.zip
+          key: android-images-${{ hashFiles('guest/android/images.json') }}
+      - name: Compress Android disks for browser delivery
+        if: steps.packed.outputs.cache-hit != 'true'
+        run: bash guest/android/pack-system.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-browser-images
+          path: vendor/android/web
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7

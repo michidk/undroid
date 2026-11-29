@@ -1,5 +1,56 @@
 # AGENTS.md
 
+## Undroid
+
+Undroid is an Android browser demo based on unkernel and Waydroid. Publish to
+`michidk/undroid` on feature branches. Keep upstream attribution and licenses.
+Use Bun and the committed bun.lock. Keep the site statically deployable on Pages.
+
+The live phone is the main interface. Keep Start, Stop and fullscreen next to it;
+keep settings and APK installation compact. Credit unkernel in the footer without
+using its logo as this project's identity. The default Android session opens the
+stock launcher with its three-button navigation bar, not the optional Browser tools app.
+
+Support local APK uploads and HTTPS APK links. Keep the 64 MiB limit and bounded
+downloads. URL downloads run inside Android through configurable WISP relays.
+Keep offline mode and validate relay URLs. Stop discards session changes and apps.
+Do not claim arbitrary APK compatibility from a successful install alone.
+
+`pages/` owns the website. `guest/android/` owns Android startup, assets, app
+installation and the maintained CI harnesses. Preserve the kernel, CPU emulator,
+SDK and graphics bridges required to build the demo. Do not restore the upstream
+website or its package-manager workspace.
+
+Normal site builds require matching prepared Android data. Use the explicit
+cold-boot flag only to create that data, then rebuild and verify it. Bind cached
+state to the actual kernel, images, launcher APK and startup configuration. Verify
+HTTP checkpoint restoration, real Settings and navigation-bar Home clicks, and
+Android HTTPS over WISP before deploying. A drawn launcher alone is insufficient:
+check input focus, launcher UI-thread response, SystemUI readiness and the drawn
+navigation surface. A packaged checkpoint must not be encoded again on first use.
+Keep the complete site below the 998 MB packaging budget.
+
+Startup ETAs start with approximate ranges and learn successful visible launches
+on the visitor's device. Key samples by build, configuration and restore route.
+Separate download throughput from CPU work. Failed, cancelled, hidden-tab and
+fallback runs must not calibrate the estimator. Report overruns as in progress.
+
+CPU, display and app-compilation settings must affect the guest before Android
+starts and be part of checkpoint identities. Verify online guest CPUs and actual
+compiled app mappings. Keep software graphics as the default until real browser
+interaction measurements justify WebGL. Do not restore live WebGL objects.
+
+The Pages workflow builds its own kernel and images through reusable workflows.
+Cache by source inputs and verify restored assets on cache hits. Only main deploys;
+feature branches build without replacing the live site.
+
+Publish production source, required assets, licenses and maintained automated
+checks. Keep generated plans, ad hoc experiment scripts, local agent state,
+profiling dumps, screenshots, downloaded images and build output out of Git.
+CI may upload temporary verification reports as workflow artifacts.
+
+The following upstream notes describe the retained engine and build system.
+
 unkernel runs Linux 7.3, compiled to a single wasm module (`arch/wasm` with an
 MMU), in Node 24 or a browser with JSPI. User space is unmodified aarch64
 Linux ELF (ARMv8.0-A with FP, AdvSIMD and the crypto, CRC32 and LSE
@@ -22,7 +73,6 @@ programs).
 | [.agents/a64.md](.agents/a64.md) | the AArch64 CPU (src/a64): layout, group-file conventions, adding instructions, tests; `.agents/a64/` holds instruction semantics and the coverage tool (`isa.md`), the decoded-op tier (`tier.md`), the JIT (`jit.md`), numbers, rejected designs and levers (`performance.md`) |
 | [.agents/kwemu.md](.agents/kwemu.md) | the ISA-neutral core: MMU and TLBs, block cache, JIT core (regions, invariants, SMP, compile window, host contract), softfloat, measuring, rejected designs |
 | [.agents/js.md](.agents/js.md) | the SDK (`js/`): rules, build checks, disks, network stack and Wisp |
-| [.agents/web.md](.agents/web.md) | the browser page, releasing its kernel, engine quirks |
 | [.agents/data-disk.md](.agents/data-disk.md) | the persistent data disk, overlay root, safe mode, image updates |
 | [.agents/toolchain.md](.agents/toolchain.md) | patched wasm-ld, Binaryen, Zig 0.16, host tools, pinned downloads |
 | [.agents/testing.md](.agents/testing.md) | quick checks per area, CLI exit codes, the full matrix, release CI |
@@ -72,14 +122,11 @@ These cut across areas; each area file lists its own invariants.
 - **Guest image**: `kernel/build.sh base` (the base initramfs and the
   bundle) or `kernel/build.sh distro [NAME]` (the images and
   `distros.json`); guest/README.md.
-- **Page**: kernel and guest changes reach the deployed page with the next
-  release (`.github/workflows/release.yml`, which the maintainer runs
-  by hand; web.md).
+- **Page**: `bun run build:pages` packages the pinned Android fixture and SDK.
+  `.github/workflows/pages.yml` deploys the static example on GitHub Pages.
 
 ## Conventions
 
-- When asked to commit, commit on `main` rather than a new branch, unless
-  told otherwise.
 - Commit messages are imperative sentences, optionally prefixed with an
   area (`web: `); kernel patches use kernel style (kernel.md). No
   `Signed-off-by` lines.
@@ -90,3 +137,25 @@ These cut across areas; each area file lists its own invariants.
   same commit. Do not audit the docs or document new details unless asked.
   Docs describe the current state (no history, no commit hashes); date
   measurements.
+
+Performance configurations are explicit URL settings: `cpus=1|2|4`,
+`display=standard|small`, `compile=off|speed`. Apply density and output size before
+Android init. Include CPU/display/compilation in checkpoint identities and never
+restore the default packaged snapshot at a different display size or CPU count.
+Compilation may use it as a base, then save under the compiled configuration. ART preparation must
+verify both `status=speed` and executable dalvik-cache mappings for Settings,
+Trebuchet and SystemUI. Preserve the compiler APEX location and canonicalize
+`/system_ext` in its class-loader context to match app loading. It can take tens of
+minutes and is not proof of faster interaction. Test online guest CPUs as well
+as host worker count. The local Docker toolchain is an alternative when Actions
+is disabled; `KW_LLVM_DIR` builds the patched lld against installed LLVM libraries.
+
+Startup ETAs use rough native benchmark ranges until the first successful visible
+launch on this device. Learn only successful per-phase timings, keyed by build,
+configuration and actual restore route. Separate measured download throughput
+from fixed work. Cancelled, hidden, failed or fallback runs must never calibrate
+ETAs. An overrun must remain visibly in progress, not promise zero seconds.
+
+Pages CI builds its kernel and images in reusable workflows in this repository,
+without historical run IDs. Cache by build inputs and keep startup verification
+on cache hits. Only main deploys; feature branches build without replacing Pages.

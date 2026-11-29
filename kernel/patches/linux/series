@@ -31,3 +31,4 @@ wasm-kwvsock-an-AF_VSOCK-transport-to-the-JavaScript.patch
 wasm-kwshm-host-access-to-the-pages-of-shmem-files.patch
 wasm-kwvirtio-a-virtio-transport-to-the-JavaScript-h.patch
 wasm-add-kw_defconfig.patch
+wasm-allow-unaligned-accesses-in-BPF-programs.patch

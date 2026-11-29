@@ -1,0 +1,171 @@
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 Michael Lohr <michael@lohr.dev>
+name: Pages
+on:
+  push:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck && bun run check:pages
+      - run: bun test test/android-boot-eta.test.ts test/android-performance.test.ts test/android-startup.test.ts test/android-seed.test.ts test/android-checkpoint.test.ts test/android-boot-assets.test.ts test/android-asset-cache.test.ts test/android-network-settings.test.ts test/android-apk.test.ts
+  kernel:
+    needs: checks
+    uses: ./.github/workflows/android-kernel.yml
+  images:
+    needs: checks
+    uses: ./.github/workflows/android-images.yml
+  build:
+    needs: [kernel, images]
+    timeout-minutes: 100
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: bun install --frozen-lockfile
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/cache@v4
+        id: launcher
+        with:
+          path: vendor/android/launcher/home.apk
+          key: android-launcher-v1-${{ runner.os }}-${{ hashFiles('guest/android/launcher/**') }}
+      - uses: android-actions/setup-android@v3
+        if: steps.launcher.outputs.cache-hit != 'true'
+        with:
+          packages: 'platforms;android-33 build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: false
+      - name: Build the optional Browser tools app
+        if: steps.launcher.outputs.cache-hit != 'true'
+        run: bash guest/android/launcher/build.sh
+      - run: bun run android:prepare
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-kernel
+          path: vendor/android/custom-kernel
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-browser-images
+          path: vendor/android/web
+      - uses: actions/cache@v4
+        id: startup
+        with:
+          path: |
+            vendor/android/web/data.tar.gz
+            vendor/android/web/seed.json
+            vendor/android/startup/startup.zst
+            vendor/android/startup/startup.json
+          key: android-startup-v1-${{ runner.os }}-${{ hashFiles('vendor/android/custom-kernel/bundle/unkernel.wasm', 'vendor/android/web/images.json', 'vendor/android/launcher/home.apk', 'guest/android/**', 'js/**', 'bun.lock', 'patches/**', 'scripts/pack-android-startup.ts', '.github/workflows/pages.yml') }}
+      - run: bun run build:pages
+        if: steps.startup.outputs.cache-hit != 'true'
+        env:
+          ANDROID_ALLOW_COLD_BOOT: '1'
+          ANDROID_KERNEL: ${{ github.workspace }}/vendor/android/custom-kernel/bundle/unkernel.wasm
+          UNKERNEL_BUNDLE: ${{ github.workspace }}/vendor/android/custom-kernel/bundle/unkernel.wasm
+      - name: Prepare Android first-run data
+        if: steps.startup.outputs.cache-hit != 'true'
+        run: bun run test:pages
+        env:
+          ANDROID_EXPORT_SEED: ${{ github.workspace }}/vendor/android/web
+          ANDROID_REPORTS: ${{ github.workspace }}/vendor/android/framework-reports/cold
+      - name: Build with verified prepared data
+        if: steps.startup.outputs.cache-hit != 'true'
+        run: bun run build:pages
+        env:
+          ANDROID_REQUIRE_SEED: '1'
+          ANDROID_KERNEL: ${{ github.workspace }}/vendor/android/custom-kernel/bundle/unkernel.wasm
+          UNKERNEL_BUNDLE: ${{ github.workspace }}/vendor/android/custom-kernel/bundle/unkernel.wasm
+      - name: Verify prepared boot, launcher pixels and pointer input
+        if: steps.startup.outputs.cache-hit != 'true'
+        run: bun run test:pages
+        env:
+          ANDROID_DATA_SEED: ${{ github.workspace }}/vendor/android/web
+          ANDROID_REPORTS: ${{ github.workspace }}/vendor/android/framework-reports/prepared
+      - name: Capture and verify prebooted Android
+        if: steps.startup.outputs.cache-hit != 'true'
+        run: timeout 1800 node guest/android/checkpoint-probe.ts
+        env:
+          ANDROID_DATA_SEED: ${{ github.workspace }}/vendor/android/web
+          ANDROID_EXPORT_CHECKPOINT: ${{ github.workspace }}/vendor/android/startup-source
+          ANDROID_WISP: wss://wisp.mercurywork.shop/
+      - name: Compress prebooted Android for Pages
+        if: steps.startup.outputs.cache-hit != 'true'
+        run: bun scripts/pack-android-startup.ts
+        env:
+          ANDROID_STARTUP_SOURCE: ${{ github.workspace }}/vendor/android/startup-source
+          ANDROID_STARTUP: ${{ github.workspace }}/vendor/android/startup
+      - name: Package prebooted startup
+        run: bun run build:pages
+        env:
+          ANDROID_REQUIRE_SEED: '1'
+          ANDROID_STARTUP: ${{ github.workspace }}/vendor/android/startup
+          ANDROID_KERNEL: ${{ github.workspace }}/vendor/android/custom-kernel/bundle/unkernel.wasm
+          UNKERNEL_BUNDLE: ${{ github.workspace }}/vendor/android/custom-kernel/bundle/unkernel.wasm
+      - name: Verify prebooted HTTP startup and Android internet input
+        run: |
+          PORT=3000 bun scripts/serve-pages.ts > /tmp/android-http.log 2>&1 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          for _ in $(seq 30); do
+            if curl --fail --silent http://127.0.0.1:3000/android/boot.json > /dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:3000/android/boot.json > /dev/null
+          ANDROID_ETA_REPORT=/tmp/android-startup-eta.json ANDROID_STARTUP_ORIGIN=http://127.0.0.1:3000/ timeout 240 node guest/android/startup-probe.ts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-pages-boot-reports
+          path: vendor/android/framework-reports
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-http-reports
+          path: |
+            /tmp/android-http.log
+            /tmp/android-startup-*.json
+            /tmp/android-startup-*.png
+          if-no-files-found: warn
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist-pages
+  deploy:
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

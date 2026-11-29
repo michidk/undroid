@@ -138,3 +138,45 @@ among them [wland](https://github.com/pithings/wland) (MPL-2.0 AND MIT;
 source in that repository and its npm package),
 [wterm](https://wterm.dev/) (Apache-2.0), React (MIT) and the Geist fonts
 (SIL Open Font License 1.1).
+
+## Android browser example
+
+The Pages example includes coi-serviceworker under the MIT license and
+[wland](https://github.com/pithings/wland) by Pooya Parsa under MPL-2.0 AND MIT,
+pinned to `0.1.0-261122-6617578`. Their license texts are copied into `licenses/`.
+The Wayland relay connects Android's hardware composer to the browser over vsock.
+
+The Android example uses Manrope by Mikhail Sharanda and Mirko Velimirovic under
+the SIL Open Font License 1.1. Its font files and license are served in `fonts/`.
+
+Android 13 / LineageOS 20 system and vendor images come from the Waydroid project,
+pinned with source URLs and SHA-256 checksums in `guest/android/images.json`.
+They retain their original file notices and Android NOTICE files. Android and
+LineageOS source is available at <https://android.googlesource.com/>,
+<https://github.com/LineageOS> and <https://github.com/waydroid>.
+`pack-system.sh` removes unsupported 32-bit runtime libraries and older unused
+VNDK packages before EROFS compression; runtime configuration is applied only to
+the VM's disposable overlay.
+
+The separate Bionic compatibility fixture uses Termux's `aosp-libs` and
+`aosp-utils` Android 9.0.0-r76-5 packages pinned in `guest/android/pins.sh`.
+Recipes and source locations are at
+<https://github.com/termux/termux-packages/tree/master/packages/aosp-libs>
+and <https://github.com/termux/termux-packages/tree/master/packages/aosp-utils>.
+Bionic retains its BSD notices, mksh its MirOS notices, and Toybox its 0BSD notices.
+
+## Optional F-Droid demo
+
+The F-Droid preset downloads the official F-Droid client 2.0.3 from
+https://f-droid.org/repo/org.fdroid.fdroid_2000053.apk at runtime. The APK is not
+bundled in this repository or the static site. F-Droid is licensed under
+GPL-3.0-or-later. Project and source: https://f-droid.org/ and
+https://gitlab.com/fdroid/fdroidclient. The preset checksum is recorded in
+`guest/android/apk.ts`.
+
+## Startup decompression
+
+The static demo bundles fzstd 0.1.1 by Arjun Barrett under the MIT license to
+decode Zstandard startup artifacts in browsers. Source:
+<https://github.com/101arrowz/fzstd>. Its license is copied to
+`licenses/fzstd.txt` in the static site.

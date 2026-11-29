@@ -10,3 +10,15 @@ web/.vercel/
 web/kernel/
 web/public/distros/
 tmp/
+dist-pages/
+
+# Local agent state, generated plans and diagnostics
+/.serena/
+/.codex/
+/.claude/
+/.gitnexus/
+/.t3/
+/.paseo/
+/docs/superpowers/
+*.log
+*.heapsnapshot
