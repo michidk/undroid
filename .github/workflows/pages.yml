@@ -24,8 +24,21 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run typecheck && bun run check:pages
       - run: bun test test/android-boot-eta.test.ts test/android-performance.test.ts test/android-startup.test.ts test/android-seed.test.ts test/android-checkpoint.test.ts test/android-boot-assets.test.ts test/android-asset-cache.test.ts test/android-network-settings.test.ts test/android-apk.test.ts
+  cpu-checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
+        with:
+          version: 0.16.0
+      - run: sudo apt-get update && sudo apt-get install -y qemu-user
+      - run: zig build test -j2
   kernel:
-    needs: checks
+    needs: [checks, cpu-checks]
     uses: ./.github/workflows/android-kernel.yml
   images:
     needs: checks

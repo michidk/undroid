@@ -40,6 +40,12 @@ starts and be part of checkpoint identities. Verify online guest CPUs and actual
 compiled app mappings. Keep software graphics as the default until real browser
 interaction measurements justify WebGL. Do not restore live WebGL objects.
 
+ARM64 data accesses ignore only the top byte, across the reference interpreter,
+decoded tier, JIT, atomics and cache operations. Preserve pointer tags in registers
+and writeback; bits 48–55 must still fault. This is TBI, not MTE. Run `zig build test`
+after CPU changes. Compress checkpoint buffers in bounded views without copying
+the complete encoded snapshot into a Blob first; preserve the gzip storage format.
+
 The Pages workflow builds its own kernel and images through reusable workflows.
 Cache by source inputs and verify restored assets on cache hits. Only main deploys;
 feature branches build without replacing the live site.

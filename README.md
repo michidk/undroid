@@ -100,3 +100,7 @@ one-off profiling tools, downloaded system images and build output are excluded.
 
 See [THIRD-PARTY.md](THIRD-PARTY.md), [LICENSE](LICENSE) and
 [LICENSE-MIT](LICENSE-MIT) for attribution and license details.
+
+ARM64 tagged-pointer handling and chunked startup-checkpoint compression are
+adapted from [Tian's Android runner](https://github.com/tian000/unkernel/tree/feat/browser-android-runner).
+The pointer support covers Android's top-byte tags; it does not implement MTE.

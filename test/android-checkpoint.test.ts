@@ -27,3 +27,14 @@ test('Android checkpoint gzip preserves sparse memory and restore metadata', asy
 test('Android checkpoint rejects corrupt cached bytes for a cold boot fallback', async () => {
 	await assert.rejects(decodeAndroidCheckpoint(new Blob(['corrupt'])));
 });
+
+test('Android checkpoint preserves memory across multiple compression chunks', async () => {
+	const memory = Uint8Array.from({ length: 35 * 65536 }, (_, i) => (i * 37 + (i >>> 16)) & 255);
+	const snapshot: KernelSnapshot = {
+		version: 1, fingerprint: 'chunked-kernel', cpus: 2, memory64: true,
+		memory, freeBytes: 0, monotonicMs: 456, consoleSize: 0, input: new Uint8Array([7, 8]),
+		disks: [{ name: 'system', identity: 'system-image', gen: 0 }], devices: { vsock: null },
+	};
+	const restored = await decodeAndroidCheckpoint(await encodeAndroidCheckpoint(snapshot));
+	assert.deepEqual(restored, snapshot);
+});

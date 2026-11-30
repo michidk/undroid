@@ -37,8 +37,17 @@ async function storedCheckpoint(identity: AndroidCheckpointIdentity): Promise<un
 export async function encodeAndroidCheckpoint(snapshot: KernelSnapshot): Promise<Blob> {
 	const encoded = encodeSnapshot(snapshot);
 	if (!(encoded.buffer instanceof ArrayBuffer)) throw new Error('Snapshot encoding must use an ArrayBuffer');
-	const input = new Blob([encoded.buffer]);
-	return new Response(input.stream().pipeThrough(new CompressionStream('gzip'))).blob();
+	const bytes = new Uint8Array(encoded.buffer, encoded.byteOffset, encoded.byteLength);
+	let offset = 0;
+	const input = new ReadableStream<Uint8Array<ArrayBuffer>>({
+		pull(controller) {
+			if (offset === bytes.length) { controller.close(); return; }
+			const end = Math.min(offset + 1024 * 1024, bytes.length);
+			controller.enqueue(bytes.subarray(offset, end));
+			offset = end;
+		},
+	});
+	return new Response(input.pipeThrough(new CompressionStream('gzip'))).blob();
 }
 
 export async function decodeAndroidCheckpoint(blob: Blob): Promise<KernelSnapshot> {
