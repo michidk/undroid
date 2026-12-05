@@ -328,3 +328,43 @@ test("video(): a frame drawn into a resource's texture with the context's state 
 	assert.match(r.video(5, frame, 64, 48)!, /texSubImage2D: TypeError/);
 	assert.deepEqual(state, before);
 });
+
+
+test("exported window images pace later guest submissions until the GPU completes", async () => {
+	const base = fakeCore("window");
+	let sequence = 0, completed = 0;
+	const canvas = Object.assign(new EventTarget(), {
+		width: 64, height: 64,
+		transferToImageBitmap: () => ({ close() {} }),
+	});
+	const core = {
+		gpu: { ...base.core.gpu,
+			info: (id: number) => id === 9 ? { texture: {}, width: 64, height: 64, alpha: false } : null,
+			blit: () => 0,
+			fence: () => ++sequence,
+			fencesDone: () => completed,
+		},
+		gl: { canvas, drawingBufferWidth: 64, drawingBufferHeight: 64, isContextLost: () => false },
+	} as unknown as GpuRendererCore;
+	const renderer = new GpuRenderer(async () => core);
+	renderer.start();
+	await renderer.init;
+	await send(renderer, cmd(GPU_CMD.CTX_CREATE, 1));
+	assert.equal(renderer.image(99), null);
+	assert.equal(sequence, 0, "missing resources must not create a fence");
+	assert.ok(renderer.image(9));
+	assert.equal(sequence, 1);
+	let finished = false;
+	const pending = send(renderer, cmd(GPU_CMD.SUBMIT_3D, 1, [0]), true)
+		.then(code => { finished = true; return code; });
+	await Promise.resolve();
+	assert.equal(finished, false, "exported frame must hold the subsequent guest fence");
+	assert.equal(renderer.stats.parks, 1);
+	completed = sequence;
+	assert.equal(await pending, 0);
+	assert.equal(finished, true);
+	assert.ok(renderer.image(9));
+	const resetWait = send(renderer, cmd(GPU_CMD.SUBMIT_3D, 1, [0]), true);
+	renderer.reset();
+	assert.equal(await resetWait, 0, "reset releases pending guest work");
+});

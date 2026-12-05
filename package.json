@@ -73,22 +73,40 @@
     "android:check": "node guest/android/probe.ts --require-framework",
     "test:android": "node --test test/android.test.ts",
     "build:pages": "bun run build && bun scripts/build-pages.ts",
-    "check:pages": "tsc -p pages/tsconfig.json && tsc -p scripts/tsconfig.json",
+    "check:pages": "tsc -p pages/tsconfig.json && tsc -p scripts/tsconfig.json && tsc -p test/tsconfig.android-ui.json",
     "test:pages": "node --test test/android-pages.test.ts",
-    "preview:pages": "bun scripts/serve-pages.ts"
+    "preview:pages": "bun scripts/serve-pages.ts",
+    "build:pages-ui": "bun scripts/pages-ui.ts",
+    "test:pages-ui": "bun test test/android-ui.test.tsx test/android-pointer.test.mjs",
+    "test:android-graphics": "bun scripts/test-android-graphics.ts"
   },
   "devDependencies": {
+    "@happy-dom/global-registrator": "^21.0.4",
+    "@tailwindcss/cli": "^4.3.5",
     "@types/bun": "^1.4.5",
     "@types/node": "^24.19.2",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "coi-serviceworker": "^0.1.7",
     "fzstd": "0.1.1",
     "obuild": "^0.4.45",
+    "tailwindcss": "^4.3.5",
     "typescript": "^7.0.2",
     "wland": "0.1.0-261122-6617578"
   },
   "packageManager": "bun@1.4.4",
   "private": true,
   "patchedDependencies": {
-    "fzstd@0.1.1": "patches/fzstd@0.1.1.patch"
+    "fzstd@0.1.1": "patches/fzstd@0.1.1.patch",
+    "wland@0.1.0-261122-6617578": "patches/wland-pointer-scale.patch"
+  },
+  "dependencies": {
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "lucide-react": "^1.87.0",
+    "radix-ui": "^1.8.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwind-merge": "^3.7.3"
   }
 }

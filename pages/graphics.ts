@@ -7,7 +7,19 @@ export function softwareWebgl(renderer: string): boolean {
 	return /SwiftShader|llvmpipe|software|softpipe|Microsoft Basic Render/i.test(renderer);
 }
 
-/** Check before selecting a startup cache: software WebGL cannot supply GPU acceleration. */
+/** URL opt-out remains explicit; new sessions use WebGL. */
+export function graphicsPreference(search: URLSearchParams): 'webgl' | 'software' {
+	return search.get('graphics') === 'software' ? 'software' : 'webgl';
+}
+
+export function graphicsChoice(mode: 'webgl' | 'software', renderer: ReturnType<typeof browserGraphics> | undefined, allowFallback: boolean): 'webgl' | 'software' | 'prompt' | 'unavailable' {
+	if (mode === 'software') return 'software';
+	// SwiftShader is slow but still provides WebGL2; do not silently switch it.
+	if (renderer && renderer.kind !== 'unavailable') return 'webgl';
+	return allowFallback ? 'prompt' : 'unavailable';
+}
+
+/** Detect WebGL2 availability and classify the browser renderer separately. */
 export function browserGraphics(): { kind: 'unavailable' } | { kind: 'software' | 'other'; renderer: string } {
 	const gl = document.createElement('canvas').getContext('webgl2');
 	if (!gl) return { kind: 'unavailable' };
@@ -20,26 +32,33 @@ export function browserGraphics(): { kind: 'unavailable' } | { kind: 'software' 
 }
 
 /** Keep frames in the host GPU: the relay sends resource IDs, not pixels. */
-export function androidGpuSource(renderer: Pick<GpuRenderer, 'image'>) {
-	const stats = { resolved: 0, fullFrames: 0, missed: 0, copiedCommits: 0, gpuCommits: 0, resolveMs: 0 };
+export function androidGpuSource(renderer: Pick<GpuRenderer, 'image'>, display = { width: 360, height: 640 }) {
+	const stats = { resolved: 0, fullFrames: 0, missed: 0, copiedCommits: 0, gpuCommits: 0, resolveMs: 0, rejected: 0, failed: 0 };
 	const source: GpuSource<ImageBitmap> = {
 		resolve(ref) {
-			if (ref.offset !== 0 || (ref.flags & 6) !== 0) { stats.missed++; return null; }
+			if (ref.offset !== 0 || (ref.flags & ~1) !== 0 || ![0x34325258, 0x34324258, 0x34325241, 0x34324241].includes(ref.format)) { stats.rejected++; stats.missed++; return null; }
 			const started = performance.now();
-			const result = renderer.image(ref.resource, {
+			const resolve = () => renderer.image(ref.resource, {
 				width: ref.width, height: ref.height,
 				opaque: ref.format === 0x34325258 || ref.format === 0x34324258,
 				flipY: (ref.flags & 1) !== 0,
 			});
 			const complete = (image: ImageBitmap | null) => {
 				stats.resolveMs += performance.now() - started;
+				if (image && (image.width !== ref.width || image.height !== ref.height)) {
+					image.close(); stats.rejected++; stats.missed++; return null;
+				}
 				if (image) {
 					stats.resolved++;
-					if (ref.width >= 360 && ref.height >= 640) stats.fullFrames++;
+					if (ref.width >= display.width && ref.height >= display.height) stats.fullFrames++;
 				} else stats.missed++;
 				return image;
 			};
-			return result instanceof Promise ? result.then(complete) : complete(result);
+			const failed = () => { stats.failed++; return complete(null); };
+			try {
+				const result = resolve();
+				return result instanceof Promise ? result.then(complete, failed) : complete(result);
+			} catch { return failed(); }
 		},
 		release(image) { image.close(); },
 	};

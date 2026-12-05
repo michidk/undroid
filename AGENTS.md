@@ -11,10 +11,26 @@ keep settings and APK installation compact. Credit unkernel in the footer withou
 using its logo as this project's identity. The default Android session opens the
 stock launcher with its three-button navigation bar, not the optional Browser tools app.
 
+The right-hand Device conditions panel controls Android appearance, browser time
+and simulated battery/power state. Follow browser color preference by default,
+with explicit light/dark overrides. Apply these settings after checkpoint saving
+and again on every restored session; never bake browser time or personal device
+conditions into a shared snapshot. Keep live updates serialized and abort them
+when stopping. Use Android framework commands so apps receive normal changes.
+
 Support local APK uploads and HTTPS APK links. Keep the 64 MiB limit and bounded
 downloads. URL downloads run inside Android through configurable WISP relays.
 Keep offline mode and validate relay URLs. Stop discards session changes and apps.
 Do not claim arbitrary APK compatibility from a successful install alone.
+
+`pages/` owns the React website and its shadcn/ui components. Use the shared
+components in `pages/components/ui/` for controls and Tailwind theme tokens for
+styling. Keep settings content mounted when collapsed: the VM controller in
+`pages/main.ts` binds native controls once and updates them directly. React owns
+the shell and progress bar; leave the live Android display to the existing VM
+renderer. `bun run build:pages-ui` refreshes only the interface in an already
+prepared `dist-pages`; `bun run test:pages-ui` checks the controller bindings and
+accordion/progress behavior without booting Android.
 
 `pages/` owns the website. `guest/android/` owns Android startup, assets, app
 installation and the maintained CI harnesses. Preserve the kernel, CPU emulator,
@@ -27,7 +43,13 @@ state to the actual kernel, images, launcher APK and startup configuration. Veri
 HTTP checkpoint restoration, real Settings and navigation-bar Home clicks, and
 Android HTTPS over WISP before deploying. A drawn launcher alone is insufficient:
 check input focus, launcher UI-thread response, SystemUI readiness and the drawn
-navigation surface. A packaged checkpoint must not be encoded again on first use.
+navigation surface. Prepare Settings rendering, then verify an actual compositor
+Home click returns to the stock launcher before reporting ready. Keep the wland
+pointer-coordinate patch: the phone scales on mobile and in fullscreen.
+Synthetic Android pointer clicks must send motion before pressing: its Wayland
+composer ignores pointer-enter coordinates. Keep browser and headless checks
+on the shared `guest/android/home-input.ts` path. A packaged checkpoint must not
+be encoded again on first use.
 Keep the complete site below the 998 MB packaging budget.
 
 Startup ETAs start with approximate ranges and learn successful visible launches
@@ -37,8 +59,10 @@ fallback runs must not calibrate the estimator. Report overruns as in progress.
 
 CPU, display and app-compilation settings must affect the guest before Android
 starts and be part of checkpoint identities. Verify online guest CPUs and actual
-compiled app mappings. Keep software graphics as the default until real browser
-interaction measurements justify WebGL. Do not restore live WebGL objects.
+compiled app mappings. Use WebGL by default unless the URL explicitly selects Software. Only offer
+software fallback when WebGL2 is unavailable, with a popup before continuing
+and a persistent option to disable fallback. A software WebGL renderer is still
+WebGL; report it without silently switching modes. Do not restore live WebGL objects.
 
 ARM64 data accesses ignore only the top byte, across the reference interpreter,
 decoded tier, JIT, atomics and cache operations. Preserve pointer tags in registers

@@ -11,6 +11,15 @@ GPL-2.0-or-later ([LICENSE](LICENSE)), its SDK and page MIT
 ([LICENSE-MIT](LICENSE-MIT)); the source of everything below, and how it is
 built, is at <https://github.com/pithings/unkernel>.
 
+## Undroid website components
+
+The Undroid interface uses [shadcn/ui](https://ui.shadcn.com/) components
+under the MIT license, Copyright (c) 2023 shadcn. Its React, Radix UI,
+clsx and tailwind-merge dependencies are MIT licensed. Lucide icons are
+ISC and MIT licensed, and class-variance-authority is Apache-2.0 licensed.
+Their full notices ship in the website's `licenses/` directory, including
+[the shadcn/ui notice](licenses/shadcn.txt).
+
 ## The kernel bundle (`unkernel.wasm`)
 
 - **Linux** 7.3, GPL-2.0 ([LICENSE](LICENSE) has the text). The source is

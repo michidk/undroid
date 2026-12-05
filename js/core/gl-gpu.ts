@@ -947,7 +947,9 @@ export class GpuRenderer {
 	 * into the renderer's drawing buffer (vrend's state handled as for the
 	 * scanout) and takes it with transferToImageBitmap(), so the image holds
 	 * what the guest's commands before this call drew, now; later rendering
-	 * does not change it. The image is the caller's: close() it when drawn.
+	 * does not change it. Like scanout presentation, exporting an image makes
+	 * later fenced commands wait for its GPU work. The image is the caller's:
+	 * close() it when drawn.
 	 *
 	 * Null for an unknown id, a resource without a texture (a buffer), an
 	 * empty rectangle, or no renderer; a promise while the renderer is
@@ -1092,8 +1094,12 @@ export class GpuRenderer {
 		}
 		const flags = ((opts.opaque ?? !i.alpha) ? BLIT_OPAQUE : 0) | (opts.flipY ? BLIT_FLIP_Y : 0);
 		if (c.gpu.blit(resource, x, y, w, h, flags) < 0) return null;
+		const image = canvas.transferToImageBitmap();
+		// Wayland window images need the same pacing as scanout presentation.
+		// Subsequent fenced guest commands wait for this exported frame.
+		this.#hold = c.gpu.fence();
 		this.stats.images++;
-		return canvas.transferToImageBitmap();
+		return image;
 	}
 
 	#run(req: GpuRequest): GpuReply | Promise<GpuReply> {

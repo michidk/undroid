@@ -1,97 +1,108 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright (C) 2026 Michael Lohr <michael@lohr.dev> */
+@import "tailwindcss" source(".");
+
 @font-face{font-family:Manrope;src:url('./fonts/manrope-regular.ttf') format('truetype');font-weight:400;font-display:swap}
 @font-face{font-family:Manrope;src:url('./fonts/manrope-bold.ttf') format('truetype');font-weight:700;font-display:swap}
-:root{font-family:Manrope,system-ui,sans-serif;font-synthesis:none;color:#26372d;background:#f6f8f5;--ink:#26372d;--muted:#5a685f;--line:#dbe2dc;--green:#30623d;color-scheme:light;scrollbar-color:#a8b7a1 #f6f8f5}
-*{box-sizing:border-box}
-body{margin:0}
-::selection{background:#c8e8a9;color:#183420}
-a{color:inherit;text-underline-offset:4px}
-button,input,select,textarea{font:inherit;color:inherit}
-button,a,summary,select{touch-action:manipulation}
-button{cursor:pointer;transition:background .15s ease;border:1px solid var(--line);border-radius:8px;background:transparent;padding:10px 14px;font-size:12px;font-weight:700}
-button:hover:enabled{background:#e8eee8}
-button:disabled{opacity:.45;cursor:default}
-:focus-visible{outline:3px solid #52812e;outline-offset:3px}
-svg{width:20px;height:20px;flex-shrink:0}
-[hidden]{display:none!important}
-.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
-.site-header,main,footer{width:min(1400px,100%);margin-inline:auto}
-.site-header{height:72px;display:flex;align-items:center;justify-content:space-between;padding:0 36px}
-.brand{display:flex;align-items:baseline;gap:14px;font-size:25px;letter-spacing:-1px;font-weight:700;text-decoration:none}
-.brand span{font-weight:400;color:var(--muted);font-size:12px;letter-spacing:0}
-nav a{display:flex;gap:6px;align-items:center;font-size:12px;text-decoration:none}
-nav a:hover{text-decoration:underline}
-nav svg{width:14px;height:14px}
-/* Equal outer columns keep the phone centered in the page. */
-.workspace{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,520px) minmax(0,1fr);padding:12px 36px 28px;gap:32px;align-items:start}
-.device-area{grid-column:2;min-width:0}
-.panel{grid-column:3;width:100%;max-width:272px;margin-top:108px}
-h2{font-size:14px;margin:0 0 8px}
-.session-description{font-size:12px;color:var(--muted);line-height:1.7;margin:0 0 22px}
-.device-toolbar{display:flex;align-items:center;justify-content:center;gap:12px;min-height:48px}
-.actions{display:flex;gap:8px}
-.actions .primary{display:flex;align-items:center;justify-content:center;gap:20px;background:var(--green);color:white;border-color:var(--green);padding:12px 20px;font-size:13px}
-.actions .primary:hover:enabled{background:#244d2f}
-.actions #stop{padding-inline:18px}
-.icon-button{border:0;padding:10px;display:flex;border-radius:8px}
-.device-status{display:flex;align-items:center;justify-content:center;gap:8px;font-size:11px;color:var(--muted);min-height:38px;padding:7px 0;line-height:1.5;text-align:center;overflow-wrap:anywhere}
-.light{width:6px;height:6px;flex-shrink:0;border-radius:50%;background:#94a298}
-.light.running{background:#387837}
-.stage{display:flex;align-items:center;justify-content:center;padding:14px 12px 24px;min-height:678px;overflow:auto}
-.device-frame{position:relative;box-sizing:content-box;width:360px;height:640px;flex-shrink:0;background:#101a13;outline:8px solid #25322b;border-radius:18px;overflow:hidden;box-shadow:0 10px 0 8px #25322b,0 25px 45px #26372d20}
+
+@theme inline {
+  --font-sans: Manrope, system-ui, sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--foreground);
+  --color-popover: var(--card);
+  --color-popover-foreground: var(--foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: #fff;
+  --color-secondary: #edf2ee;
+  --color-secondary-foreground: #294536;
+  --color-muted: #f0f3f1;
+  --color-muted-foreground: #647269;
+  --color-accent: #edf2ee;
+  --color-accent-foreground: #203d2c;
+  --color-destructive: #b42318;
+  --color-border: #e0e6e1;
+  --color-input: #ccd6cf;
+  --color-ring: #638e70;
+  --radius-sm: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
+}
+:root{--background:#f8faf8;--foreground:#21362a;--card:#fff;--primary:#2d6544;color-scheme:light;font-synthesis:none}
+@layer base {
+  * { @apply border-border; }
+  body { @apply bg-background font-sans text-foreground antialiased; margin:0; }
+  button:not(:disabled),[role=button]:not(:disabled){cursor:pointer}
+  a{color:inherit;text-underline-offset:4px}
+  button,input,select,textarea{font:inherit}
+  ::selection{background:#d6e8d8;color:#183420}
+  [hidden]{display:none!important}
+}
+.site-header,main,footer{width:min(1440px,100%);margin-inline:auto}
+.site-header{height:88px;display:flex;align-items:center;justify-content:space-between;padding:0 40px}
+.brand{display:flex;align-items:center;gap:10px;font-size:23px;letter-spacing:-.8px;font-weight:700;text-decoration:none}
+.brand-mark{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:#e6eee7;color:var(--primary)}
+.brand-caption{border-left:1px solid #dbe3dd;margin-left:6px;padding-left:16px;font-weight:400;color:#647269;font-size:12px;letter-spacing:0}
+/* Session controls form the left edge of the Android workspace. */
+.workspace{display:grid;grid-template-columns:280px minmax(0,1fr) 280px;padding:0 32px 32px;gap:24px;align-items:stretch}
+.device-area{grid-column:2;grid-row:1;min-width:0;padding-top:24px;width:100%;max-width:640px;justify-self:center}
+.panel{grid-column:1;grid-row:1;min-width:0;padding:28px 24px 24px 0;border-right:1px solid var(--color-border)}
+.device-settings-panel{grid-column:3;grid-row:1;min-width:0;padding:28px 0 24px 24px;border-left:1px solid var(--color-border)}
+.device-settings-section{display:flex;flex-direction:column;gap:14px;padding:20px 0;border-bottom:1px solid var(--color-border)}
+.device-settings-section h3{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;margin:0}
+.browser-clock{font-size:12px;line-height:1.7;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.device-settings-section>button{align-self:flex-start}
+.device-settings-panel>#device-message{margin-top:16px}
+.session-heading{padding-bottom:24px;border-bottom:1px solid var(--color-border)}
+.session-heading h2{font-size:20px;letter-spacing:-.6px;font-weight:700;margin:0}
+.session-heading>p{font-size:12px;line-height:1.6;color:#647269;margin:8px 0 18px}
+.session-specs{display:flex;flex-wrap:wrap;gap:8px 16px;font-size:11px;color:#647269}
+.session-specs>span{display:inline-flex;align-items:center;gap:6px}
+.session-controls [data-slot=accordion-item]:last-child{border-bottom:1px solid var(--color-border)}
+.session-controls [data-slot=accordion-trigger]{font-size:13px}
+.session-controls [data-slot=accordion-trigger]:hover{color:var(--primary)}
+.device-toolbar{display:flex;align-items:center;justify-content:center;gap:12px;min-height:44px}
+.device-status{display:flex;align-items:center;justify-content:center;gap:8px;font-size:11px;color:#647269;min-height:38px;padding:8px 0;line-height:1.5;text-align:center;overflow-wrap:anywhere}
+.light{width:6px;height:6px;flex-shrink:0;border-radius:50%;background:#a6b1a9}
+.light.running{background:#3d8b53}
+.stage{display:flex;align-items:center;justify-content:center;padding:18px 12px 26px;min-height:688px;overflow:auto}
+.device-frame{position:relative;box-sizing:content-box;width:360px;height:640px;flex-shrink:0;background:#101a13;outline:8px solid #26352d;border-radius:20px;overflow:hidden;box-shadow:0 8px 0 8px #26352d,0 22px 40px #26372d15}
 #display{position:relative;width:360px;height:640px;background:#101a13;touch-action:none}
-#placeholder{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;color:#cced9e;padding:28px;pointer-events:none;line-height:1.7;font-size:12px;margin:0;background:#101a13ed;overflow-wrap:anywhere}
-#placeholder svg{width:56px;height:56px;margin-bottom:12px}
-#placeholder strong{font-size:23px;letter-spacing:-.5px}
-#placeholder span{color:#bac8b1;max-width:24ch}
-.boot-progress{color:var(--muted);font-size:11px;line-height:1.7}
+#placeholder{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;text-align:center;color:#c6e7ad;padding:28px;pointer-events:none;line-height:1.6;font-size:12px;margin:0;background:#101a13ed;overflow-wrap:anywhere}
+#placeholder svg{width:56px;height:56px;margin-bottom:8px}
+#placeholder strong{font-size:30px;font-weight:700;letter-spacing:-1px;line-height:1.3}
+#placeholder span{color:#a7b6ac;max-width:24ch}
+.device-caption{display:flex;align-items:center;justify-content:center;gap:6px;color:#647269;font-size:11px;margin-top:16px}
+.boot-progress{color:#647269;font-size:11px;line-height:1.7}
 .boot-progress:has(#boot-phases:not([hidden])){padding-top:12px}
 .boot-progress p{margin:6px 0}
 .boot-progress p:empty{display:none}
-.boot-progress progress{display:block;width:100%;height:5px;accent-color:var(--green)}
 .boot-phases{display:flex;flex-wrap:wrap;gap:6px 14px;list-style:none;padding:0;margin:0 0 10px;font-variant-numeric:tabular-nums}
 .boot-phases li.complete{color:#829087}
 .boot-phases [aria-current=step]{color:#244f2e;font-weight:700}
-#download-detail,#progress,.startup-eta{font-variant-numeric:tabular-nums}
-.startup-eta{color:#244f2e}
-#report{font-size:11px;margin-top:8px;padding:7px 10px}
+#download-detail,#progress{font-variant-numeric:tabular-nums}
+#report{margin-top:8px}
 #error{margin:14px 0;padding:12px;font-size:12px;line-height:1.7;background:#fff2ed;color:#8b342b;border:1px solid #dfb9a9;border-radius:8px;overflow-wrap:anywhere}
-.session-note{font-size:11px;color:var(--muted);line-height:1.7;margin:12px 0 18px}
-details{border-top:1px solid var(--line)}
-summary{cursor:pointer;font-size:12px;font-weight:700;padding:15px 0;list-style:none;display:flex;align-items:center;gap:8px}
-summary::-webkit-details-marker{display:none}
-summary:before{content:'';width:5px;height:5px;border-right:1.5px solid;border-bottom:1.5px solid;transform:rotate(-45deg);margin:0 5px 0 1px}
-details[open]>summary:before{transform:rotate(45deg)}
-summary span{font-size:10px;font-weight:400;color:var(--muted);margin-left:auto}
-details details{margin-top:12px}
-.specs{margin:0 0 16px;font-size:12px}
-.specs>div{display:grid;grid-template-columns:70px 1fr;padding:8px 0;align-items:baseline}
-.specs dt{color:var(--muted)}
-.specs dd{margin:0;font-weight:700}
-.specs dd span{display:block;color:var(--muted);font-size:10px;font-weight:400;margin-top:3px}
-form,.app-fields{padding:0 0 16px}
-label{display:block;font-size:11px;margin:0 0 7px}
-label span{float:right;color:var(--muted);font-size:10px}
-select,textarea,input{width:100%;min-width:0;border:1px solid #becbc0;border-radius:6px;padding:10px;background:#fff;font-size:12px;caret-color:var(--green)}
-select{margin-bottom:12px}
-textarea{resize:vertical;line-height:1.7;font-family:ui-monospace,monospace}
-.hint,.about p{font-size:11px;color:var(--muted);line-height:1.7;margin:8px 0 14px;overflow-wrap:anywhere}
+.hint{font-size:12px;color:#647269;line-height:1.7;overflow-wrap:anywhere}
 .hint:empty{display:none}
-.settings-actions{display:flex;gap:8px;flex-wrap:wrap}
-.settings-actions button{font-size:11px;padding:8px 10px}
-#network-message.invalid,.app-install .invalid{color:#8b342b}
-.app-install label{margin-top:14px}
-.app-install input{margin-bottom:10px}
-.app-install input[type=file]{padding:7px;font-size:11px}
-#apk-message{margin:0 0 14px}
-.startup-settings button{margin-bottom:16px;font-size:11px}
-footer{padding:20px 36px;display:flex;gap:16px;justify-content:space-between;font-size:10px;color:var(--muted)}
+.invalid{color:#b42318}
+/* Keep controls mounted so Android can update closed settings panels. */
+[data-slot=accordion-content][data-state=closed]{display:none}
+[data-slot=native-select-wrapper]{width:100%}
+[data-slot=accordion-trigger]>span:first-child{min-width:0}
+[data-slot=progress][data-state=indeterminate]>[data-slot=progress-indicator]{transform:none!important;width:35%;animation:progress-sweep 1.8s ease-in-out infinite}
+@keyframes progress-sweep{0%{translate:-100%}100%{translate:300%}}
+footer{padding:24px 40px;display:flex;gap:16px;justify-content:space-between;font-size:11px;color:#647269}
+footer a{text-decoration:underline}
+footer>a{display:flex;align-items:center;gap:4px}
 .stage:fullscreen{padding:0;background:#17211a}
 .stage:fullscreen .device-frame{border-radius:0;outline:0;box-shadow:none;zoom:1;transform:scale(var(--fullscreen-scale,1));overflow:visible}
 .stage:fullscreen #display{transform:none}
-@media(max-width:1100px){.workspace{grid-template-columns:minmax(0,1fr) 260px;gap:28px;padding-inline:28px}.device-area{grid-column:1}.panel{grid-column:2}.site-header,footer{padding-inline:28px}}
-@media(max-width:760px){.site-header{height:64px;padding-inline:20px}.brand{font-size:23px;gap:10px}.brand span{font-size:11px}.workspace{grid-template-columns:minmax(0,1fr);padding:6px 20px 20px;gap:24px}.device-area{grid-column:1;width:100%;max-width:520px;margin-inline:auto}.panel{grid-column:1;width:100%;max-width:520px;margin:0 auto}.session-description{margin-bottom:14px}.stage{padding-top:12px}.boot-progress{padding-inline:4px}footer{padding:18px 20px;flex-wrap:wrap;line-height:1.7}}
-@media(max-width:420px){.brand span{display:none}.device-frame{zoom:.85}.stage{min-height:580px;padding-inline:10px}}
-@media(max-width:350px){.device-frame{zoom:.75}.stage{min-height:516px}.workspace{padding-inline:12px}}
-@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+@media(max-width:1250px){.workspace{grid-template-columns:240px minmax(0,1fr) 240px;gap:16px;padding-inline:24px}.panel{padding-right:16px}.device-settings-panel{padding-left:16px}.site-header,footer{padding-inline:24px}}
+@media(max-width:1100px) and (min-width:901px){.workspace{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px}.device-area{grid-column:1 / -1;grid-row:1}.panel{grid-column:1;grid-row:2;border-right:0;border-top:1px solid var(--color-border);padding-top:24px}.device-settings-panel{grid-column:2;grid-row:2;border-top:1px solid var(--color-border);padding-top:24px}}
+@media(max-width:900px){.site-header{height:72px;padding-inline:20px}.brand{font-size:21px}.brand-caption{display:none}.workspace{grid-template-columns:minmax(0,1fr);padding:6px 20px 20px;gap:28px}.device-area{grid-column:1;grid-row:1;width:100%;max-width:520px;margin-inline:auto;padding-top:0}.panel{grid-column:1;grid-row:2;width:100%;max-width:520px;margin:0 auto;padding:24px 0 0;border-right:0;border-top:1px solid var(--color-border)}.device-settings-panel{grid-column:1;grid-row:3;width:100%;max-width:520px;justify-self:center;padding:24px 0 0;border-left:0;border-top:1px solid var(--color-border)}.boot-progress{padding-inline:4px}footer{padding:24px 20px;flex-wrap:wrap;line-height:1.7}}
+@media(max-width:420px){.device-frame{zoom:.85}.stage{min-height:588px;padding-inline:10px}.workspace{padding-inline:16px}.site-header{padding-inline:16px}}
+@media(max-width:350px){.device-frame{zoom:.75}.stage{min-height:524px}.workspace{padding-inline:12px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}

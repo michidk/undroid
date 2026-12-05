@@ -6,10 +6,12 @@
     "types": [
       "node"
     ],
-    "noUncheckedSideEffectImports": false
+    "noUncheckedSideEffectImports": false,
+    "jsx": "react-jsx"
   },
   "include": [
-    "./*.ts",
+    "./**/*.ts",
+    "./**/*.tsx",
     "../js/jspi.d.ts"
   ]
 }

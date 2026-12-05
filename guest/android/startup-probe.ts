@@ -4,6 +4,9 @@
 import { writeFile } from 'node:fs/promises';
 import { createKernel } from '../../js/node.ts';
 import { createHeadless, encodePNG } from 'wland/headless';
+import { verifyAndroidEnvironment } from './environment-check.ts';
+import { clickAndroidHome } from './home-input.ts';
+import { prepareAndroidInteraction } from './interaction.ts';
 import { BootEta } from '../../pages/boot-eta.ts';
 import { parseBootAssets } from '../../pages/boot-assets.ts';
 import { bindStartupDisks, fetchStartupCheckpoint } from './startup.ts';
@@ -14,10 +17,12 @@ const timingData = new Map<string, string>();
 const timingStorage = { getItem: (key: string) => timingData.get(key) ?? null, setItem: (key: string, value: string) => { timingData.set(key, value); } };
 const eta = new BootEta(timingStorage);
 const phaseTimes: number[] = [started];
-const phase = (step: 1 | 2 | 3 | 4 | 5) => { eta.enter(step); phaseTimes.push(performance.now()); };
+const phase = (step: 1 | 2 | 3 | 4 | 5) => { eta.enter(step); phaseTimes.push(performance.now()); console.log(`HTTP startup phase ${step} at ${((performance.now() - started) / 1000).toFixed(1)}s`); };
 const origin = process.env.ANDROID_STARTUP_ORIGIN;
 if (!origin) throw new Error('Set ANDROID_STARTUP_ORIGIN to the packaged Pages server');
-const signal = AbortSignal.timeout(180000);
+const timeoutMs = Number(process.env.ANDROID_STARTUP_TIMEOUT_MS ?? 180000);
+if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 300000) throw new Error('Android startup timeout must be between 1000 and 300000 ms');
+const signal = AbortSignal.timeout(timeoutMs);
 const boot = parseBootAssets(await (await fetch(new URL('android/boot.json', origin), { signal })).json());
 if (!boot.startup || !boot.startup.network) throw new Error('Build with a network-enabled prebooted Android artifact');
 const asset = (path: string) => {
@@ -65,6 +70,8 @@ try {
 		if (i === 89) throw new Error('Restored display did not draw');
 		await exec('sleep 1');
 	}
+	await verifyAndroidEnvironment({ vm, namespace: child, signal });
+	console.log('PASS Android browser theme override, battery/charging simulation and local clock/time zone');
 	const homeReady = () => exec(`for i in $(seq 60); do
 ${android}dumpsys activity activities | grep -q 'topResumedActivity.*com.android.launcher3/' &&
 ${android}dumpsys input | sed -n '/^  FocusedWindows:/,/^  FocusRequests:/p' | grep -q 'com.android.launcher3/' &&
@@ -79,6 +86,15 @@ done
 cat /tmp/android-systemui-ready; exit 1`);
 	phase(4);
 	await homeReady();
+	console.log('Launcher ready; preparing Settings and testing Home input');
+	const home = () => {
+		const window = desktop?.windows().find(item => !item.minimized);
+		if (!desktop || !window) throw new Error('Android input surface is unavailable');
+		desktop.focus(window);
+		clickAndroidHome({ engine: desktop.engine, conn: window.conn, surface: window.surface, width: 360, height: 640 });
+	};
+	const preparation = await prepareAndroidInteraction({ exec, android, home });
+	console.log(`Prepared interaction: Settings ${(preparation.settingsMs / 1000).toFixed(2)}s, real Home click ${(preparation.homeMs / 1000).toFixed(2)}s`);
 	phase(5); eta.ready(); eta.complete();
 	if (etaReport) {
 		const next = new BootEta(timingStorage); next.configure(etaIdentity, 'packaged', false, false);
@@ -115,7 +131,7 @@ cat /tmp/android-systemui-ready; exit 1`);
 	console.log(`Settings pointer click drew in ${(settingsClickMs / 1000).toFixed(2)}s after HTTP restore`);
 
 	await exec(`for i in $(seq 60); do ${android}dumpsys window windows | sed -n '/WindowStateAnimator.*NavigationBar/,/mForceSeamlesslyRotate/p' | grep -q 'mDrawState=HAS_DRAWN' && exit 0; sleep 1; done; exit 1`);
-	desktop.pointerMove(180, 615); desktop.click(180, 616);
+	home();
 	await exec(`for i in $(seq 90); do ${android}dumpsys activity activities | grep -q 'topResumedActivity.*com.android.launcher3/' && exit 0; sleep 1; done; exit 1`);
 	await homeReady();
 	console.log('Actual navigation-bar Home click returned to the stock launcher');
