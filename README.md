@@ -86,6 +86,12 @@ packages the static site. Kernel, image, launcher and startup caches are keyed b
 build inputs. There are no dependencies on historical runs from another repository.
 A clean build is substantially slower than a cached website build.
 
+The production site is <https://michidk.github.io/undroid/>. Deployment verifies
+that exact URL, the published commit and the Android runtime assets. The
+Orcastrate-managed workflow check uses `common/actionlint` from
+`michidk/workflows`. Dependency updates use its shared Renovate preset in
+`.github/renovate.json5`, with processing enabled for this maintained fork.
+
 Before uploading the Pages artifact, CI verifies HTTP restoration, launcher
 readiness, real Settings/Home pointer input and Android HTTPS through WISP. The
 complete site must stay below the 998 MB packaging budget. Diagnostic reports are

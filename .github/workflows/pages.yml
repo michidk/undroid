@@ -173,6 +173,9 @@ jobs:
             /tmp/android-startup-*.json
             /tmp/android-startup-*.png
           if-no-files-found: warn
+      - name: Record published revision
+        run: |
+          bun -e 'await Bun.write("dist-pages/deployment.json", JSON.stringify({ commit: process.env.GITHUB_SHA }))'
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist-pages
@@ -191,5 +194,27 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
       - id: deployment
         uses: actions/deploy-pages@v4
+      - name: Verify the published site and revision
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          test "$PAGE_URL" = "https://michidk.github.io/undroid/"
+          for _ in $(seq 30); do
+            if curl --fail --silent --show-error --max-time 20 "${PAGE_URL}deployment.json?commit=${EXPECTED_SHA}" -o "$RUNNER_TEMP/undroid-deployment.json" &&
+               python3 -c 'import json, os, sys; sys.exit(json.load(open(sys.argv[1])).get("commit") != os.environ["EXPECTED_SHA"])' "$RUNNER_TEMP/undroid-deployment.json"; then
+              curl --fail --silent --show-error --max-time 20 "$PAGE_URL" -o "$RUNNER_TEMP/undroid-index.html"
+              grep -q '<title>Undroid' "$RUNNER_TEMP/undroid-index.html"
+              for asset in main.js style.css coi-serviceworker.js android/boot.json android/home.apk runtime/web.mjs runtime/unkernel.wasm wland.wasm; do
+                curl --fail --silent --show-error --head --max-time 20 "${PAGE_URL}${asset}" -o /dev/null
+              done
+              exit 0
+            fi
+            sleep 5
+          done
+          echo 'The expected Undroid revision did not become available on GitHub Pages' >&2
+          exit 1
