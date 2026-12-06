@@ -4,6 +4,7 @@ import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createKernel } from '../../js/node.ts';
 import { startAndroidDisplay } from './display.ts';
+import { prepareAndroidSettings } from './interaction.ts';
 import { encodePNG } from 'wland/headless';
 import { seedIdentity, readSeed, restoreSeed, saveSeed } from './seed.ts';
 import { installLocalApk, installApkUrl, openInstalledApp, FDROID } from './apk.ts';
@@ -252,9 +253,15 @@ exit 1`], { signal: AbortSignal.timeout(450000) });
 		await writeFile(`${reports}/seed-export.json`, JSON.stringify(seed, null, 2));
 	} else {
 		stage = 'input';
-		const settings = await vm.exec('/bin/nsenter', [...enter, '/system/bin/am', 'start', '-a', 'android.settings.SETTINGS'], { signal: AbortSignal.timeout(60000) });
-		await writeFile(`${reports}/launch-settings.txt`, JSON.stringify(settings, null, 2));
-		await waitForActivity('com.android.settings', 'settings');
+		await prepareAndroidSettings({
+			android: `nsenter ${enter.join(' ')} /system/bin/`,
+			exec: async command => {
+				const result = await vm.exec('/bin/sh', ['-ec', command], { signal: AbortSignal.timeout(180000) });
+				await writeFile(`${reports}/launch-settings.txt`, JSON.stringify(result, null, 2));
+				if (result.exitCode !== 0) throw new Error(result.stderr || result.stdout || 'Settings did not become ready for input');
+				return result.stdout;
+			},
+		});
 		for (let i = 0; i < 180; i++) {
 			const frame = display.desktop.screenshot();
 			let changedPixels = 0;

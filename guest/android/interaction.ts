@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Michael Lohr <michael@lohr.dev>
-/** Exercise app rendering and the real compositor input path before offering a session. */
-export async function prepareAndroidInteraction({ exec, android, home }: {
-	exec: (command: string) => Promise<string>;
-	android: string;
-	home: () => void | Promise<void>;
-}): Promise<{ settingsMs: number; homeMs: number }> {
-	const started = performance.now();
+type AndroidCommands = { exec: (command: string) => Promise<string>; android: string };
+
+/** Wait for the app's drawn activity and input focus, not just its resumed state. */
+export async function prepareAndroidSettings({ exec, android }: AndroidCommands): Promise<void> {
 	await exec(`${android}am start -W -a android.settings.SETTINGS > /tmp/android-settings-warm
 for i in $(seq 30); do
 	${android}dumpsys -t 5 activity top > /tmp/android-settings-ready
@@ -18,6 +15,16 @@ done
 cat /tmp/android-settings-warm /tmp/android-settings-ready >&2
 ${android}dumpsys input >&2
 echo 'Settings did not finish preparing its UI' >&2; exit 1`);
+}
+
+/** Exercise app rendering and the real compositor input path before offering a session. */
+export async function prepareAndroidInteraction({ exec, android, home }: {
+	exec: (command: string) => Promise<string>;
+	android: string;
+	home: () => void | Promise<void>;
+}): Promise<{ settingsMs: number; homeMs: number }> {
+	const started = performance.now();
+	await prepareAndroidSettings({ exec, android });
 	// Settings can expose its hierarchy before SystemUI publishes the navigation
 	// bar's input window. An early click then hits a Settings row at the same y.
 	await exec(`for i in $(seq 40); do

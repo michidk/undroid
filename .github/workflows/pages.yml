@@ -47,6 +47,8 @@ jobs:
     needs: [kernel, images]
     timeout-minutes: 100
     runs-on: ubuntu-latest
+    env:
+      ANDROID_CPUS: '2'
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
