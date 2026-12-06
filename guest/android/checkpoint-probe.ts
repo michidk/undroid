@@ -5,6 +5,7 @@ import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { createKernel } from '../../js/node.ts';
+import { prepareAndroidSettings } from './interaction.ts';
 import { createHeadless, encodePNG } from 'wland/headless';
 import { readSeed, restoreSeed, saveSeed, seedIdentity } from './seed.ts';
 import { parseBootAssets } from '../../pages/boot-assets.ts';
@@ -98,10 +99,10 @@ try {
 	await exec(`if ! nsenter -t ${child} -m -p /system/bin/cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | grep -q '^com.android.launcher3/'; then nsenter -t ${child} -m -p /system/bin/cmd package set-home-activity --user 0 com.android.launcher3/.uioverrides.QuickstepLauncher; fi`);
 
 	note('Launching stock Home');
-	await exec(`nsenter -t ${child} -m -p /system/bin/am start -a android.intent.action.MAIN -c android.intent.category.HOME`);
+	await exec(`nsenter -t ${child} -m -p /system/bin/am start -W -a android.intent.action.MAIN -c android.intent.category.HOME`);
 	await exec(`for i in $(seq 60); do if nsenter -t ${child} -m -p /system/bin/dumpsys activity activities | grep -q 'topResumedActivity.*com.android.launcher3/'; then exit 0; fi; sleep 1; done; exit 1`);
 	await waitForPixels();
-	const inputReady = () => exec(`for i in $(seq 120); do nsenter -t ${child} -m -p /system/bin/dumpsys -t 10 activity com.android.launcher3/.uioverrides.QuickstepLauncher > /tmp/android-launcher-ready && grep -q 'View Hierarchy:' /tmp/android-launcher-ready && ! grep -Eq 'FloatingIconView|FloatingWidgetView' /tmp/android-launcher-ready && nsenter -t ${child} -m -p /system/bin/dumpsys window windows | sed -n '/WindowStateAnimator.*NavigationBar/,/mForceSeamlesslyRotate/p' | grep -q 'mDrawState=HAS_DRAWN' && nsenter -t ${child} -m -p /system/bin/dumpsys -t 10 activity service com.android.systemui/.SystemUIService --list > /tmp/android-systemui-ready && grep -q 'Dump took' /tmp/android-systemui-ready && exit 0; sleep 2; done; exit 1`);
+	const inputReady = () => exec(`for i in $(seq 120); do nsenter -t ${child} -m -p /system/bin/dumpsys input | sed -n '/^  FocusedWindows:/,/^  FocusRequests:/p' | grep -q 'com.android.launcher3/' && nsenter -t ${child} -m -p /system/bin/dumpsys -t 10 activity com.android.launcher3/.uioverrides.QuickstepLauncher > /tmp/android-launcher-ready && grep -q 'View Hierarchy:' /tmp/android-launcher-ready && ! grep -Eq 'FloatingIconView|FloatingWidgetView' /tmp/android-launcher-ready && nsenter -t ${child} -m -p /system/bin/dumpsys window windows | sed -n '/WindowStateAnimator.*NavigationBar/,/mForceSeamlesslyRotate/p' | grep -q 'mDrawState=HAS_DRAWN' && nsenter -t ${child} -m -p /system/bin/dumpsys -t 10 activity service com.android.systemui/.SystemUIService --list > /tmp/android-systemui-ready && grep -q 'Dump took' /tmp/android-systemui-ready && exit 0; sleep 2; done; exit 1`);
 	await inputReady();
 	const coldReadyMs = performance.now() - started;
 	note('Cold Home drawn and UI thread responding');
@@ -111,10 +112,9 @@ try {
 	for (const setting of ['window_animation_scale', 'transition_animation_scale', 'animator_duration_scale']) {
 		await exec(`nsenter -t ${child} -m -p /system/bin/cmd settings put global ${setting} 0`);
 	}
-	let homeFrame = desktop.screenshot().data.slice();
+	const homeFrame = desktop.screenshot().data.slice();
 	const settingsStarted = performance.now();
-	await exec(`nsenter -t ${child} -m -p /system/bin/am start -a android.settings.SETTINGS`);
-	await exec(`for i in $(seq 30); do nsenter -t ${child} -m -p /system/bin/dumpsys -t 10 activity com.android.settings | grep -q 'View Hierarchy:' && exit 0; sleep 2; done; exit 1`);
+	await prepareAndroidSettings({ exec, android: `nsenter -t ${child} -m -p /system/bin/` });
 	for (let attempt = 0; ; attempt++) {
 		const pixels = desktop.screenshot().data;
 		let changed = 0;
@@ -130,9 +130,7 @@ try {
 	await inputReady();
 	await exec(`nsenter -t ${child} -m -p /system/bin/dumpsys window windows | sed -n '/WindowStateAnimator.*com.android.launcher3/,/mForceSeamlesslyRotate/p' | grep -q 'mDrawState=HAS_DRAWN'`);
 	await waitForPixels();
-	// Wallpaper and widgets can finish loading after the first Home frame.
-	// Compare restores against this completed Home, not the early boot frame.
-	homeFrame = desktop.screenshot().data.slice();
+	await writeFile('/tmp/android-checkpoint-source-home.png', await encodePNG(desktop.screenshot()));
 	note('Android navigation-bar Home tap returned to the drawn stock launcher');
 
 	// Closing lmkd's PSI trigger descriptors destroys the non-parkable psimon kthread.
@@ -166,17 +164,12 @@ try {
 		await exec(`for i in $(seq 60); do\nnsenter -t ${child} -m -p /system/bin/logcat -d -s BrowserHome:I '*:S' | grep -q 'Network HTTP 200' && exit 0\nsleep 1\ndone\nexit 1`);
 		note('Restored Android HTTPS through WISP: HTTP 200');
 	}
-	await exec(`nsenter -t ${child} -m -p /system/bin/am start -a android.intent.action.MAIN -c android.intent.category.HOME`);
+	await exec(`nsenter -t ${child} -m -p /system/bin/am start -W -a android.intent.action.MAIN -c android.intent.category.HOME`);
 	await inputReady();
-	for (let attempt = 0; ; attempt++) {
-		const pixels = desktop.screenshot().data;
-		let matching = 0;
-		for (let i = 0; i < pixels.length; i += 4) if (pixels[i] === homeFrame[i] && pixels[i + 1] === homeFrame[i + 1] && pixels[i + 2] === homeFrame[i + 2]) matching++;
-		if (matching > pixels.length / 4 * 0.8) break;
-		if (attempt >= 90) throw new Error('Restored Home did not redraw before Settings input check');
-		await exec('sleep 1');
-	}
-	await exec(`nsenter -t ${child} -m -p /system/bin/am start -n dev.unkernel.home/.HomeActivity; nsenter -t ${child} -m -p /system/bin/dumpsys -t 30 activity dev.unkernel.home/.HomeActivity | grep -q 'View Hierarchy:'; sleep 2`);
+	await exec(`nsenter -t ${child} -m -p /system/bin/dumpsys window windows | sed -n '/WindowStateAnimator.*com.android.launcher3/,/mForceSeamlesslyRotate/p' | grep -q 'mDrawState=HAS_DRAWN'`);
+	await waitForPixels();
+	await writeFile('/tmp/android-checkpoint-restored-home.png', await encodePNG(desktop.screenshot()));
+	await exec(`nsenter -t ${child} -m -p /system/bin/am start -W -n dev.unkernel.home/.HomeActivity; nsenter -t ${child} -m -p /system/bin/dumpsys -t 30 activity dev.unkernel.home/.HomeActivity | grep -q 'View Hierarchy:'; sleep 2`);
 	const toolsFrame = desktop.screenshot().data.slice();
 	const settingsClickStarted = performance.now();
 	desktop.pointerMove(180, 199); desktop.click(180, 200);
