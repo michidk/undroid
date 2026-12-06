@@ -20,3 +20,12 @@ test('invalid relay protocols, credentials, fragments, mixed content and empty i
 	assert.deepEqual(parseNetworkSettings('wisp', 'ws://localhost:8080/', false), { mode: 'wisp', servers: ['ws://localhost:8080/'] });
 	assert.deepEqual(parseNetworkSettings('offline', '', true), { mode: 'offline' });
 });
+
+
+test('HTTPS permits only loopback ws relays for local servers', () => {
+	for (const host of ['127.0.0.1', 'localhost', '[::1]']) {
+		const relay = `ws://${host}:8080/`;
+		assert.deepEqual(parseNetworkSettings('wisp', relay, true), { mode: 'wisp', servers: [relay] });
+	}
+	for (const relay of ['ws://192.168.1.1/', 'ws://127.0.0.1.example/', 'ws://localhost.example/', 'ws://user:secret@localhost/']) assert.throws(() => parseNetworkSettings('wisp', relay, true));
+});

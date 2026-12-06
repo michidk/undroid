@@ -10,19 +10,27 @@ copyright and license notices are preserved.
 
 ## Using Android
 
-Use a current Chromium browser with WebAssembly JSPI. Start Android and keep the
-tab visible during startup. The session reserves 2 GiB of memory. The first visit
+Use a current Chromium browser with WebAssembly JSPI. The setup page explains
+the demo before starting the VM. Choose Low (1 core), Medium (2 cores, default),
+or High (4 cores), or adjust CPU count, display size and graphics in Advanced
+settings. Click Launch Android and keep the tab visible during startup. The session reserves 2 GiB of memory. The first visit
 may reload once to enable browser isolation.
 
 The interface opens the stock launcher and keeps Android's navigation bar visible.
-Install an ARM64 or universal APK from a local file or HTTPS URL, up to 64 MiB.
+Install an ARM64 or universal APK from a local file or HTTPS URL. There is no
+fixed APK size cap; installation depends on available browser memory and Android
+storage.
 F-Droid is an optional preset. Split APK bundles and Google Play services are not
 included, and arbitrary apps are not guaranteed to work. Stop discards apps and
 session changes.
 
 Internet access uses configurable WISP relays; offline mode is also available.
 APK URL downloads run inside Android through WISP. Relays carry Android network
-traffic, so choose a relay you trust.
+traffic, so choose a relay you trust. Internet connection settings include
+copyable commands for a local WISP server on Windows, macOS and Linux. A
+loopback relay may use `ws://127.0.0.1:8080/`; remote relays on HTTPS require
+`wss://`. Public relays can be slow, and a local relay does not remove CPU
+emulation overhead.
 
 A verified prebooted checkpoint speeds up first visits. Immutable downloads and
 saved startup state can be reused on later launches. Browser storage can be
@@ -31,10 +39,15 @@ Startup shows per-step and total ETA ranges. The first successful visible launch
 calibrates timings for that device and configuration. Failed or cancelled starts
 do not train the estimates.
 
-Android startup and app interaction can still be slow. Software graphics is the
-default. WebGL depends on browser GPU support and does not guarantee faster apps.
+Android startup and app interaction can still be slow. WebGL is the default;
+software graphics is available in Advanced settings. Acceleration depends on
+your browser, and extra guest CPUs do not guarantee faster apps.
 
 ## Configuration
+
+The last successful CPU, display, graphics and compilation settings are remembered
+on this device. Explicit URL parameters override each saved field. Failed starts
+do not replace the last working setup.
 
 Settings are available in the sidebar and in shareable session links:
 
@@ -44,9 +57,15 @@ Settings are available in the sidebar and in shareable session links:
 | `cpus` | `1`, `2`, `4` | Select guest CPUs supported by the SMP bundle |
 | `display` | `standard`, `small` | Select 360 × 640 or 240 × 426 before boot |
 | `compile` | `off`, `speed` | Prepare Settings, Launcher and SystemUI with ART |
+| `graphics` | `webgl`, `software` | Select the graphics path |
 
 App preparation can take tens of minutes. Changing CPU, display or compilation
 settings changes the cached startup identity and may require initialization again.
+For WebGL, successful `compile=speed` preparation saves only the built-in compiled
+app files in a separate local cache, up to 64 MiB. Later launches restore them
+before Android starts and verify executable ART mappings. The default remains
+`compile=off`; this adds no compiled archive to the Pages download. Clearing saved
+startup also clears this cache. Browser storage may be unavailable or evicted.
 
 ## Build and deploy
 

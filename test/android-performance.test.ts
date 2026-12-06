@@ -35,20 +35,22 @@ test('compilation refuses a success command unless ART confirms compiled code', 
 	await assert.rejects(compileAndroidApps(async () => 'Failure', ''), /did not compile/);
 	const packages: string[] = [];
 	const compiled = new Set<string>();
-	await compileAndroidApps(async command => {
+	const changed = await compileAndroidApps(async command => {
 		if (command.startsWith('for attempt')) return '0-1 r-xp /data/dalvik-cache/arm64/system@system_ext@priv-app@Settings@Settings.apk@classes.dex\n0-1 r-xp /data/dalvik-cache/arm64/system@system_ext@priv-app@TrebuchetQuickStep@TrebuchetQuickStep.apk@classes.dex\n0-1 r-xp /data/dalvik-cache/arm64/system@system_ext@priv-app@SystemUI@SystemUI.apk@classes.dex';
 		const name = command.match(/^package=(.+)$/m)?.[1] ?? command.trim().split(' ').at(-1)!;
 		if (command.includes("<<'ANDROID_COMPILE_PACKAGE'")) { compiled.add(name); return 'Success\n'; }
 		return compiled.has(name) ? '[status=speed]' : '[status=verify]';
 	}, '', name => packages.push(name));
+	assert.equal(changed, true);
 	assert.deepEqual(packages, ['com.android.settings', 'com.android.launcher3', 'com.android.systemui']);
 	assert.equal(compiled.size, 3);
-	await compileAndroidApps(async command => {
+	const reused = await compileAndroidApps(async command => {
 		if (command.startsWith('sh -s')) return 'ready';
 		assert.ok(!command.includes("<<'ANDROID_COMPILE_PACKAGE'") && !command.includes('force-stop'), 'reuse compiled apps without recompiling or restarting them');
 		if (command.startsWith('for attempt')) return '0-1 r-xp /data/dalvik-cache/arm64/@Settings.apk@classes.dex\n0-1 r-xp /data/dalvik-cache/arm64/@TrebuchetQuickStep.apk@classes.dex\n0-1 r-xp /data/dalvik-cache/arm64/@SystemUI.apk@classes.dex';
 		return '[status=speed]';
 	}, '');
+	assert.equal(reused, false);
 });
 
 

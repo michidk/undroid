@@ -78,7 +78,9 @@
     "preview:pages": "bun scripts/serve-pages.ts",
     "build:pages-ui": "bun scripts/pages-ui.ts",
     "test:pages-ui": "bun test test/android-ui.test.tsx test/android-pointer.test.mjs",
-    "test:android-graphics": "bun scripts/test-android-graphics.ts"
+    "test:android-graphics": "bun scripts/test-android-graphics.ts",
+    "benchmark:android": "bun scripts/benchmark-android.ts",
+    "test:android-compiled-cache": "bun scripts/test-android-compiled-cache.ts"
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "^21.0.4",

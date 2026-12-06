@@ -2,7 +2,6 @@
 // Copyright (C) 2026 Michael Lohr <michael@lohr.dev>
 import type { KernelHandle } from '../../js/core/instance.ts';
 
-export const MAX_APK_BYTES = 64 * 1024 * 1024;
 export const FDROID = {
 	name: 'F-Droid 2.0.3',
 	url: 'https://f-droid.org/repo/org.fdroid.fdroid_2000053.apk',
@@ -23,7 +22,6 @@ export function apkUrl(value: string): string {
 }
 
 export function validateApk(bytes: Uint8Array): void {
-	if (bytes.length > MAX_APK_BYTES) throw new Error('APK files must be at most 64 MiB.');
 	if (bytes.length < 4 || bytes[0] !== 0x50 || bytes[1] !== 0x4b || bytes[2] !== 3 || bytes[3] !== 4) throw new Error('Choose an APK file. Split APK bundles and XAPK archives are not supported.');
 }
 
@@ -68,7 +66,7 @@ export function downloadStatus(text: string): DownloadStatus {
 	const value: unknown = JSON.parse(text);
 	if (!value || typeof value !== 'object' || !('state' in value)) throw new Error('Invalid Android download status.');
 	if (value.state === 'failed' && 'message' in value && typeof value.message === 'string') return { state: 'failed', message: value.message };
-	if (!('bytes' in value) || typeof value.bytes !== 'number' || !Number.isSafeInteger(value.bytes) || value.bytes < 0 || value.bytes > MAX_APK_BYTES) throw new Error('APK download exceeds its size limit or has invalid progress.');
+	if (!('bytes' in value) || typeof value.bytes !== 'number' || !Number.isSafeInteger(value.bytes) || value.bytes < 0) throw new Error('APK download has invalid progress.');
 	if (value.state === 'downloading') return { state: 'downloading', bytes: value.bytes };
 	if (value.state === 'complete' && value.bytes > 0 && 'sha256' in value && typeof value.sha256 === 'string' && /^[a-f0-9]{64}$/.test(value.sha256)) return { state: 'complete', bytes: value.bytes, sha256: value.sha256 };
 	throw new Error('Invalid Android download status.');

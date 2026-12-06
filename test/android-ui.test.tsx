@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises';
 GlobalRegistrator.register();
 const { act } = await import('react');
 const { mountUI } = await import('../pages/ui');
+const { showSessionScreen } = await import('../pages/session-screen');
 const { setBootProgress } = await import('../pages/progress');
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 document.body.innerHTML = '<div id="root"></div>';
@@ -27,8 +28,8 @@ test('all runtime controls exist, including closed settings panels', async () =>
 		expect(node?.constructor.name).toBe(constructor);
 	}
 	expect(document.querySelectorAll('[data-slot="button"]').length).toBeGreaterThan(10);
-	expect(document.querySelectorAll('[data-slot="input"]').length).toBe(4);
-	expect(document.querySelectorAll('[data-slot="native-select"]').length).toBe(8);
+	expect(document.querySelectorAll('[data-slot="input"]').length).toBe(7);
+	expect(document.querySelectorAll('[data-slot="native-select"]').length).toBe(9);
 	expect(document.getElementById('startup-eta')).toBeNull();
 });
 
@@ -161,4 +162,61 @@ test('stopping a session closes a pending fallback popup', async () => {
 	expect(await decision).toBe('cancel');
 	expect(fallbackIsOpen()).toBe(false);
 	expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+});
+
+
+test('setup starts with a labeled mock preview and leaves the Android workspace hidden', () => {
+	expect(document.querySelector('main')?.getAttribute('aria-label')).toBe('Set up Android');
+	expect(document.querySelector<HTMLElement>('.welcome')?.hidden).toBe(false);
+	expect(document.querySelector('.phone-preview')?.textContent).toContain('Illustrative preview');
+	expect(document.querySelector<HTMLElement>('.device-area')?.hidden).toBe(true);
+	expect(document.querySelector<HTMLInputElement>('input[value="medium"]')?.checked).toBe(true);
+});
+
+test('performance presets change actual controls, and advanced changes become custom', async () => {
+	const cpu = document.getElementById('cpu-mode'), display = document.getElementById('display-mode'), graphics = document.getElementById('graphics-mode');
+	if (!(cpu instanceof HTMLSelectElement) || !(display instanceof HTMLSelectElement) || !(graphics instanceof HTMLSelectElement)) throw new Error('Missing configuration');
+	for (const [preset, cores, size] of [['low', '1', 'small'], ['medium', '2', 'standard'], ['high', '4', 'standard']] as const) {
+		const radio = document.querySelector(`input[name="performance-preset"][value="${preset}"]`);
+		if (!(radio instanceof HTMLInputElement)) throw new Error('Missing preset');
+		await act(() => radio.click());
+		expect([cpu.value, display.value, graphics.value]).toEqual([cores, size, 'webgl']);
+		expect(radio.checked).toBe(true);
+	}
+	await act(() => { graphics.value = 'software'; graphics.dispatchEvent(new Event('change', { bubbles: true })); });
+	expect(document.querySelectorAll('input[name="performance-preset"]:checked').length).toBe(0);
+	expect(document.querySelector('.preset-note')?.textContent).toContain('Custom configuration');
+});
+
+test('local relay action fills the native network controls and the guide has executable setup commands', async () => {
+	const mode = document.getElementById('network-mode'), relays = document.getElementById('relays');
+	if (!(mode instanceof HTMLSelectElement) || !(relays instanceof HTMLTextAreaElement)) throw new Error('Missing network settings');
+	mode.value = 'offline';
+	await act(() => trigger('Use local relay').click());
+	expect(mode.value).toBe('wisp');
+	expect(relays.value).toBe('ws://127.0.0.1:8080/');
+	expect(document.querySelector('.local-wisp-help pre')?.textContent).toContain('wisp-python==0.11.0');
+	expect(document.querySelector('.local-wisp-help pre')?.textContent).toContain('--host 127.0.0.1');
+	const platform = document.getElementById('wisp-platform');
+	if (!(platform instanceof HTMLSelectElement)) throw new Error('Missing platform control');
+	await act(() => { platform.value = 'windows'; platform.dispatchEvent(new Event('change', { bubbles: true })); });
+	expect(document.querySelector('.local-wisp-help pre')?.textContent).toContain('py -3 -m venv');
+	expect(document.querySelector('.local-wisp-help pre')?.textContent).toContain(String.raw`.\undroid-wisp\Scripts\python.exe`);
+});
+
+test('opening the workspace and returning to setup keeps mounted controls and their listeners', async () => {
+	const cpu = document.getElementById('cpu-mode');
+	if (!(cpu instanceof HTMLSelectElement)) throw new Error('Missing CPU control');
+	let changes = 0;
+	cpu.addEventListener('change', () => { changes++; });
+	const original = cpu.value;
+	await act(() => showSessionScreen('workspace'));
+	expect(document.querySelector<HTMLElement>('.device-area')?.hidden).toBe(false);
+	expect(document.querySelector<HTMLElement>('.welcome')?.hidden).toBe(true);
+	expect(document.getElementById('cpu-mode')).toBe(cpu);
+	await act(() => showSessionScreen('setup'));
+	cpu.dispatchEvent(new Event('change', { bubbles: true }));
+	expect(cpu.value).toBe(original);
+	expect(changes).toBe(1);
+	expect(document.querySelector<HTMLElement>('.device-area')?.hidden).toBe(true);
 });

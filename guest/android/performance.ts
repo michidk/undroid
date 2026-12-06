@@ -121,4 +121,5 @@ exit 1`);
 	} finally {
 		await exec(`${android}am start -a android.intent.action.MAIN -c android.intent.category.HOME`);
 	}
+	return changed;
 }

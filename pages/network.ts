@@ -12,7 +12,8 @@ export function parseNetworkSettings(mode: string, relayText: string, secure: bo
 		let url: URL;
 		try { url = new URL(line); } catch { throw new Error('Use a complete relay URL, such as wss://relay.example/.'); }
 		if (url.protocol !== 'wss:' && url.protocol !== 'ws:') throw new Error('WISP relay URLs must start with wss:// or ws://.');
-		if (secure && url.protocol !== 'wss:') throw new Error('This HTTPS page requires a secure wss:// relay.');
+		const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+		if (secure && url.protocol !== 'wss:' && !loopback) throw new Error('Remote relays on this HTTPS page require wss://. Only local loopback relays may use ws://.');
 		if (url.username || url.password || url.hash) throw new Error('Relay URLs cannot contain a username, password or fragment.');
 		return url.href;
 	});

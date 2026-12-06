@@ -15,10 +15,12 @@ import { NativeSelect, NativeSelectOption } from './components/ui/native-select'
 import { Progress } from './components/ui/progress';
 import { Separator } from './components/ui/separator';
 import { Textarea } from './components/ui/textarea';
+import { Welcome, PerformancePresets, LaunchAction, LocalWispHelp } from './welcome';
+import { sessionScreen, subscribeSessionScreen } from './session-screen';
 import { bootProgress, subscribeBootProgress } from './progress';
 
-function Section({ value, icon, title, children, badge }: { value: string; icon: ReactNode; title: string; children: ReactNode; badge?: ReactNode }) {
-	return <AccordionItem value={value}>
+function Section({ value, icon, title, children, badge, hidden }: { value: string; icon: ReactNode; title: string; children: ReactNode; badge?: ReactNode; hidden?: boolean }) {
+	return <AccordionItem value={value} hidden={hidden}>
 		<AccordionTrigger className="px-0 py-4 hover:no-underline"><span className="flex items-center gap-2.5">{icon}{title}</span>{badge}</AccordionTrigger>
 		<AccordionContent forceMount className="space-y-4 px-0 pb-5">{children}</AccordionContent>
 	</AccordionItem>;
@@ -45,20 +47,23 @@ function GraphicsFallbackDialog() {
 	</AlertDialog>;
 }
 function App() {
+	const setup = useSyncExternalStore(subscribeSessionScreen, sessionScreen) === 'setup';
 	return <>
 		<GraphicsFallbackDialog />
 		<header className="site-header">
 			<a className="brand" href="./" aria-label="Undroid home"><span className="brand-mark"><Smartphone className="size-5" /></span>Undroid<span className="brand-caption">Android in your browser</span></a>
 			<Button asChild variant="ghost" size="sm"><a href="https://github.com/michidk/undroid"><Code2 />View source<ArrowUpRight /></a></Button>
 		</header>
-		<main className="workspace" aria-label="Android workspace">
-			<h1 className="sr-only">Android in your browser</h1>
+		<main className={`workspace${setup ? ' setup-layout' : ''}`} aria-label={setup ? 'Set up Android' : 'Android workspace'}>
+			<h1 className="sr-only" hidden={setup}>Android workspace</h1>
+			<Welcome hidden={!setup} />
 			<aside className="panel" aria-label="Session controls">
 				<div className="session-controls">
-					<div className="session-heading"><div className="flex items-center justify-between gap-3"><h2>Your session</h2><Badge variant="secondary" className="gap-1.5"><span className="size-1.5 rounded-full bg-primary" />Android 13</Badge></div><p>Install an app. Make it yours.</p><div className="session-specs"><span><Cpu className="size-3.5" />ARM64</span><span>2 GiB RAM</span><output id="display-size">360 × 640</output></div></div>
+					<div className="session-heading"><div className="flex items-center justify-between gap-3"><h2>{setup ? 'Set up your Android' : 'Your session'}</h2><Badge variant="secondary" className="gap-1.5"><span className="size-1.5 rounded-full bg-primary" />Android 13</Badge></div><p>{setup ? 'Choose a profile, then make it yours.' : 'Install an app. Make it yours.'}</p><div className="session-specs"><span><Cpu className="size-3.5" />ARM64</span><span>2 GiB RAM</span><output id="display-size">360 × 640</output></div></div>
+					<div hidden={!setup}><PerformancePresets /></div>
 					<Accordion type="multiple" defaultValue={['apps']}>
-						<Section value="apps" icon={<Box className="size-4 text-muted-foreground" />} title="Install an app">
-							<p className="hint">Try an ARM64 or universal APK. Up to 64 MiB.</p>
+						<Section hidden={setup} value="apps" icon={<Box className="size-4 text-muted-foreground" />} title="Install an app">
+							<p className="hint">Try an ARM64 or universal APK.</p>
 							<div className="rounded-lg border border-dashed bg-muted/30 p-3.5"><Label htmlFor="apk-file" className="mb-1.5 flex items-center gap-2"><Upload className="size-4 text-primary" />Upload an APK</Label><p className="mb-3 text-xs text-muted-foreground">Install an app from your device.</p><Input id="apk-file" type="file" accept=".apk,application/vnd.android.package-archive" className="cursor-pointer bg-background text-xs file:mr-2 file:text-xs" /></div>
 							<div className="flex items-center gap-3"><Separator className="flex-1" /><span className="text-xs text-muted-foreground">or use a link</span><Separator className="flex-1" /></div>
 							<form id="apk-form" className="space-y-3"><Field id="apk-url" label="APK URL"><Input id="apk-url" type="url" placeholder="https://example.com/app.apk" autoComplete="off" spellCheck={false} /></Field><div className="flex flex-wrap gap-2"><Button id="install-url" type="submit" size="sm"><ArrowDownToLine />Install link</Button><Button id="share-apk" type="button" variant="outline" size="sm"><Link2 />Copy app link</Button></div></form>
@@ -66,9 +71,9 @@ function App() {
 							<div className="flex flex-wrap gap-2"><Button id="fdroid" type="button" variant="secondary" size="sm">Try F-Droid<ArrowUpRight /></Button><Button id="android-apps" type="button" variant="outline" size="sm" disabled>Show apps</Button></div>
 							<p id="apk-message" className="hint" role="status" aria-live="polite">Start Android to install an app. APK links need internet.</p>
 						</Section>
-						<Section value="device" icon={<Settings2 className="size-4 text-muted-foreground" />} title="Device settings">
+						<Section value="device" icon={<Settings2 className="size-4 text-muted-foreground" />} title={setup ? 'Advanced settings' : 'Device settings'}>
 							<div className="flex items-center justify-between text-xs"><span className="text-muted-foreground">System image</span><span>Android 13 · ARM64</span></div>
-							<Field id="cpu-mode" label="CPU cores"><NativeSelect id="cpu-mode"><NativeSelectOption value="1">1 core</NativeSelectOption><NativeSelectOption value="2">2 cores</NativeSelectOption><NativeSelectOption value="4">4 cores</NativeSelectOption></NativeSelect></Field>
+							<Field id="cpu-mode" label="CPU cores"><NativeSelect id="cpu-mode" defaultValue="2"><NativeSelectOption value="1">1 core</NativeSelectOption><NativeSelectOption value="2">2 cores</NativeSelectOption><NativeSelectOption value="4">4 cores</NativeSelectOption></NativeSelect></Field>
 							<Field id="display-mode" label="Display size"><NativeSelect id="display-mode"><NativeSelectOption value="standard">360 × 640</NativeSelectOption><NativeSelectOption value="small">240 × 426 · fewer pixels</NativeSelectOption></NativeSelect></Field>
 							<Field id="graphics-mode" label="Graphics"><NativeSelect id="graphics-mode" defaultValue="webgl"><NativeSelectOption value="webgl">WebGL · default</NativeSelectOption><NativeSelectOption value="software">Software</NativeSelectOption></NativeSelect></Field>
 							<p id="graphics-message" className="hint" role="status">WebGL is on by default. You can turn it off using the Graphics setting. Hardware acceleration depends on your browser.</p>
@@ -77,25 +82,27 @@ function App() {
 							<p id="performance-message" className="hint">Changing settings initializes Android again. App preparation can take tens of minutes; use at least 2 cores. Later software launches can reuse the saved startup.</p>
 						</Section>
 						<Section value="network" icon={<Globe2 className="size-4 text-muted-foreground" />} title="Internet connection" badge={<Badge id="network-badge" variant="outline" className="ml-auto">WISP</Badge>}>
+							<p className="hint">Shared public relays can be slow. You can use your own relay, run one locally, or launch offline.</p>
 							<form id="network-form" className="space-y-4"><Field id="network-mode" label="Connection"><NativeSelect id="network-mode"><NativeSelectOption value="wisp">Internet through WISP</NativeSelectOption><NativeSelectOption value="offline">Offline</NativeSelectOption></NativeSelect></Field>
 								<div id="relay-fields" className="space-y-2"><Label htmlFor="relays">WISP relays</Label><Textarea id="relays" rows={3} spellCheck={false} autoComplete="off" autoCapitalize="none" aria-describedby="relay-note" className="font-mono text-xs" /><p id="relay-note" className="hint">One URL per line. Relays carry your Android traffic. Use a relay you trust or host your own.</p></div>
 								<div className="flex flex-wrap gap-2"><Button type="submit" size="sm">Save settings</Button><Button id="share" type="button" variant="outline" size="sm"><Link2 />Copy session link</Button></div><p id="network-message" className="hint" role="status" aria-live="polite" />
-							</form>
+							<LocalWispHelp /></form>
 						</Section>
-						<Section value="startup" icon={<HardDrive className="size-4 text-muted-foreground" />} title="Saved startup"><p id="cache-message" className="hint">The first launch initializes Android. Saved startup and downloaded system files can make later launches faster on this device.</p><Button id="clear-startup" type="button" variant="outline" size="sm">Clear saved startup</Button></Section>
-						<Section value="help" icon={<CircleHelp className="size-4 text-muted-foreground" />} title="Help & compatibility"><p className="hint">Use a current Chrome or Chromium browser with WebAssembly JSPI. The first visit may reload once to enable browser isolation.</p><p className="hint">Android startup can take several minutes. Keep this tab visible. Software graphics can still freeze or respond slowly.</p><p className="hint">Split APK bundles and Google Play services are not included. An ?apk= link installs its APK after startup.</p></Section>
+						<Section hidden={setup} value="startup" icon={<HardDrive className="size-4 text-muted-foreground" />} title="Saved startup"><p id="cache-message" className="hint">The first launch initializes Android. Saved startup and downloaded system files can make later launches faster on this device.</p><Button id="clear-startup" type="button" variant="outline" size="sm">Clear saved startup</Button></Section>
+						<Section hidden={setup} value="help" icon={<CircleHelp className="size-4 text-muted-foreground" />} title="Help & compatibility"><p className="hint">Use a current Chrome or Chromium browser with WebAssembly JSPI. The first visit may reload once to enable browser isolation.</p><p className="hint">Android startup can take several minutes. Keep this tab visible. Software graphics can still freeze or respond slowly.</p><p className="hint">Split APK bundles and Google Play services are not included. An ?apk= link installs its APK after startup.</p></Section>
 					</Accordion>
+					<div hidden={!setup}><LaunchAction /></div>
 				</div>
-				<p className="mt-3 flex items-start gap-2 px-1 text-xs leading-relaxed text-muted-foreground"><ShieldCheck className="mt-0.5 size-3.5 shrink-0" />Stopping discards installed apps and session changes.</p>
+				<p hidden={setup} className="mt-3 flex items-start gap-2 px-1 text-xs leading-relaxed text-muted-foreground"><ShieldCheck className="mt-0.5 size-3.5 shrink-0" />Stopping discards installed apps and session changes.</p>
 			</aside>
-			<section className="device-area" aria-label="Android virtual machine">
-				<div className="device-toolbar"><div className="flex gap-2"><Button id="start"><Play className="fill-current" />Start Android</Button><Button id="stop" variant="outline" disabled><Square />Stop</Button></div><Button id="fullscreen" variant="ghost" size="icon" aria-label="Open Android display fullscreen" title="Fullscreen"><Expand /></Button></div>
+			<section hidden={setup} className="device-area" aria-label="Android virtual machine">
+				<div className="device-toolbar"><Button id="configure-session" variant="ghost" size="sm"><Settings2 />Setup</Button><div className="flex gap-2"><Button id="start"><Play className="fill-current" />Start Android</Button><Button id="stop" variant="outline" disabled><Square />Stop</Button></div><Button id="fullscreen" variant="ghost" size="icon" aria-label="Open Android display fullscreen" title="Fullscreen"><Expand /></Button></div>
 				<div className="device-status"><span id="light" className="light" /><span id="status" role="status" aria-live="polite">Ready to start</span></div>
 				<div className="stage" id="stage"><div className="device-frame"><div id="display" aria-label="Interactive Android display" /><p id="placeholder"><svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><path d="M14 17 9 9m25 8 5-8M9 29a15 15 0 0 1 30 0v8H9v-8Z" stroke="currentColor" strokeWidth="2.5" /><circle cx="17" cy="27" r="2" fill="currentColor" /><circle cx="31" cy="27" r="2" fill="currentColor" /></svg><strong>Your Android.<br />Right here.</strong><span>Start a session and make yourself at home.</span></p></div></div>
 				<div id="startup-progress" className="boot-progress"><ol id="boot-phases" className="boot-phases" aria-label="Startup stages" hidden>{['Browser', 'Linux', 'Display', 'Android', 'Launcher'].map(name => <li key={name}>{name}</li>)}</ol><StartupProgress /><span id="download-detail" /><div hidden><span id="progress" /><Button id="report" hidden>Download startup report</Button></div></div>
 				<p id="error" role="alert" hidden />
 			</section>
-			<aside className="device-settings-panel" aria-label="Emulated device settings">
+			<aside hidden={setup} className="device-settings-panel" aria-label="Emulated device settings">
 				<div className="session-heading"><h2>Device conditions</h2><p>Change how Android looks and what its apps see.</p></div>
 				<div className="device-settings-section">
 					<h3><SunMoon className="size-4" />Appearance</h3>

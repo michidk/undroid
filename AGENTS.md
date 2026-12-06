@@ -6,7 +6,16 @@ Undroid is an Android browser demo based on unkernel and Waydroid. Publish to
 `michidk/undroid` on feature branches. Keep upstream attribution and licenses.
 Use Bun and the committed bun.lock. Keep the site statically deployable on Pages.
 
-The live phone is the main interface. Keep Start, Stop and fullscreen next to it;
+Begin with a lightweight setup screen and an explicitly illustrative phone preview.
+Low/Medium/High presets set 1/2/4 guest CPUs; Medium defaults to 2 with WebGL.
+Only Launch starts the VM. Remember CPU/display/graphics/compilation settings
+only after successful readiness; explicit URL values override saved fields. The input
+readiness budget is 180 seconds on one CPU and 90 seconds on two or four CPUs;
+successful one-CPU preparation can exceed 90 seconds under load. Keep advanced and network controls mounted when
+transitioning to the workspace. Permit local loopback WISP over ws, require wss
+for remote relays, and keep copyable local-server instructions in the UI.
+
+The live phone is the main interface once launched. Keep Start, Stop and fullscreen next to it;
 keep settings and APK installation compact. Credit unkernel in the footer without
 using its logo as this project's identity. The default Android session opens the
 stock launcher with its three-button navigation bar, not the optional Browser tools app.
@@ -18,8 +27,9 @@ and again on every restored session; never bake browser time or personal device
 conditions into a shared snapshot. Keep live updates serialized and abort them
 when stopping. Use Android framework commands so apps receive normal changes.
 
-Support local APK uploads and HTTPS APK links. Keep the 64 MiB limit and bounded
-downloads. URL downloads run inside Android through configurable WISP relays.
+Support local APK uploads and HTTPS APK links without an arbitrary APK size cap.
+Keep URL downloads streamed to disk with bounded buffers, download timeouts and
+cleanup on failure. URL downloads run inside Android through configurable WISP relays.
 Keep offline mode and validate relay URLs. Stop discards session changes and apps.
 Do not claim arbitrary APK compatibility from a successful install alone.
 
@@ -46,6 +56,9 @@ check input focus, launcher UI-thread response, SystemUI readiness and the drawn
 navigation surface. Prepare Settings rendering, then verify an actual compositor
 Home click returns to the stock launcher before reporting ready. Keep the wland
 pointer-coordinate patch: the phone scales on mobile and in fullscreen.
+After opening Settings, wait for a drawn, touchable navigation-bar input window
+and a responsive SystemUI before sending Home; a Settings hierarchy can arrive
+earlier and an early click can open a Settings row.
 Synthetic Android pointer clicks must send motion before pressing: its Wayland
 composer ignores pointer-enter coordinates. Keep browser and headless checks
 on the shared `guest/android/home-input.ts` path. A packaged checkpoint must not
@@ -176,7 +189,12 @@ Compilation may use it as a base, then save under the compiled configuration. AR
 verify both `status=speed` and executable dalvik-cache mappings for Settings,
 Trebuchet and SystemUI. Preserve the compiler APEX location and canonicalize
 `/system_ext` in its class-loader context to match app loading. It can take tens of
-minutes and is not proof of faster interaction. Test online guest CPUs as well
+minutes and is not proof of faster interaction. WebGL saves verified built-in ART
+files separately in `undroid-compiled-apps-v1`, capped at 64 MiB and keyed by the
+full checkpoint identity. Apply them after the pre-init snapshot and before
+Android init; verify executable mappings on reuse. Do not ship an extra compiled
+archive inside the nearly full Pages package or enable compilation by default.
+Test online guest CPUs as well
 as host worker count. The local Docker toolchain is an alternative when Actions
 is disabled; `KW_LLVM_DIR` builds the patched lld against installed LLVM libraries.
 

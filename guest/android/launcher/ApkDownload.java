@@ -17,7 +17,6 @@ import org.json.JSONObject;
 
 /** Download through Android's real network connection, without browser CORS. */
 final class ApkDownload {
-    private static final long LIMIT = 64L * 1024 * 1024;
     private static final AtomicBoolean active = new AtomicBoolean();
 
     static void start(Context context, String address, String token, Consumer<String> progress) {
@@ -54,7 +53,6 @@ final class ApkDownload {
                     break;
                 }
                 long expected = connection.getContentLengthLong();
-                if (expected > LIMIT) throw new Exception("APK exceeds the 64 MiB limit");
                 write(status, "downloading", 0, null, null);
                 MessageDigest digest = MessageDigest.getInstance("SHA-256");
                 long reported = SystemClock.elapsedRealtime();
@@ -64,7 +62,6 @@ final class ApkDownload {
                     while ((length = input.read(buffer)) != -1) {
                         if (SystemClock.elapsedRealtime() - started > 300000) throw new Exception("APK download timed out");
                         bytes += length;
-                        if (bytes > LIMIT) throw new Exception("APK exceeds the 64 MiB limit");
                         output.write(buffer, 0, length);
                         digest.update(buffer, 0, length);
                         if (SystemClock.elapsedRealtime() - reported > 1000) {
