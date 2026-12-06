@@ -168,14 +168,15 @@ exit 1
 	}
 	stage = 'launcher-input';
 	const inputReady = await vm.exec('/bin/nsenter', [...enter, '/system/bin/sh', '-ec', `
+mkdir -p /data/local/tmp
 for i in $(seq 120); do
 	if dumpsys input | sed -n '/^  FocusedWindows:/,/^  FocusRequests:/p' | grep -q 'com.android.launcher3/' &&
-	   dumpsys -t 5 activity com.android.launcher3/.uioverrides.QuickstepLauncher > /tmp/android-launcher-ready &&
-	   grep -q 'View Hierarchy:' /tmp/android-launcher-ready &&
-	   ! grep -Eq 'FloatingIconView|FloatingWidgetView' /tmp/android-launcher-ready &&
+	   dumpsys -t 5 activity com.android.launcher3/.uioverrides.QuickstepLauncher > /data/local/tmp/android-launcher-ready &&
+	   grep -q 'View Hierarchy:' /data/local/tmp/android-launcher-ready &&
+	   ! grep -Eq 'FloatingIconView|FloatingWidgetView' /data/local/tmp/android-launcher-ready &&
 	   dumpsys window windows | sed -n '/WindowStateAnimator.*NavigationBar/,/mForceSeamlesslyRotate/p' | grep -q 'mDrawState=HAS_DRAWN' &&
-	   dumpsys -t 10 activity service com.android.systemui/.SystemUIService --list > /tmp/android-systemui-ready &&
-	   grep -q 'Dump took' /tmp/android-systemui-ready; then
+	   dumpsys -t 10 activity service com.android.systemui/.SystemUIService --list > /data/local/tmp/android-systemui-ready &&
+	   grep -q 'Dump took' /data/local/tmp/android-systemui-ready; then
 		exit 0
 	fi
 	sleep 2
@@ -287,6 +288,7 @@ exit 1`], { signal: AbortSignal.timeout(450000) });
 		await writeFile(`${reports}/input-verified.txt`, 'Wayland pointer click opened Network & internet from Settings.\n');
 	}
 } catch (error) {
+	console.error(`${stage}: ${error instanceof Error ? error.stack : error}`);
 	await writeFile(`${reports}/error.txt`, `${stage}: ${error instanceof Error ? error.stack : error}`);
 	process.exitCode = 1;
 	if (androidNamespace) {

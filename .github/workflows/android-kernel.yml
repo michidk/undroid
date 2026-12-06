@@ -27,7 +27,7 @@ jobs:
             vendor/build/bundle/unkernel.wasm
             vendor/build/kernel/.config
             vendor/build/kernel-smp/.config
-          key: android-kernel-v1-${{ runner.os }}-${{ hashFiles('kernel/**', 'src/**', 'include/**', 'guest/**', 'build.zig*', '.github/workflows/android-kernel.yml') }}
+          key: android-kernel-v1-${{ runner.os }}-${{ hashFiles('kernel/**', 'src/**', 'include/**', 'guest/base/**', 'guest/src/**', 'guest/lib/**', 'guest/common/**', 'guest/build.sh', 'guest/android/kernel.config', 'gl/bridge/**', 'build.zig*', '.github/workflows/android-kernel.yml') }}
       - name: Install LLVM and build tools
         if: steps.kernel.outputs.cache-hit != 'true'
         run: |
