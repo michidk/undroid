@@ -132,6 +132,7 @@ async function installApp(source: File | string): Promise<void> {
 			apkMessage.textContent = 'Connecting to the APK server through Android…';
 			name = await installApkUrl(session, source, label => { apkMessage.textContent = label; });
 		} else {
+			if (!/\.apk$/i.test(source.name)) throw new Error('Choose a file with the .apk extension.');
 			apkMessage.textContent = `Installing ${source.name} in Android…`;
 			name = await installLocalApk(session, new Uint8Array(await source.arrayBuffer()));
 		}

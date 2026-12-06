@@ -33,6 +33,13 @@ test('all runtime controls exist, including closed settings panels', async () =>
 	expect(document.getElementById('startup-eta')).toBeNull();
 });
 
+test('APK file picker filters by the APK extension', () => {
+	const input = document.getElementById('apk-file');
+	if (!(input instanceof HTMLInputElement)) throw new Error('Missing APK file picker');
+	expect(input.type).toBe('file');
+	expect(input.accept).toBe('.apk');
+});
+
 test('opening and closing settings retains native controls, values and runtime listeners', async () => {
 	const url = document.getElementById('apk-url');
 	const install = document.getElementById('install-url');
