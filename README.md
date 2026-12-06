@@ -1,131 +1,196 @@
-# Undroid
+<h1 align="center">Undroid</h1>
 
-Run Android in your browser, with a stock home screen, Settings, internet access
-and APK installation. Android runs locally on your device through WebAssembly.
-
-Undroid is a fork of [unkernel](https://github.com/pithings/unkernel), using a
-pinned ARM64 [Waydroid](https://waydro.id/) Android 13 image. The Linux kernel,
-CPU emulator, SDK and graphics bridges are inherited from unkernel. Upstream
-copyright and license notices are preserved.
+<p align="center"><strong>A real kernel. Running Android in your browser.</strong></p>
+<p align="center">Boot Android on a real Linux kernel compiled to WebAssembly, with WebGL graphics.<br>Everything runs locally in your browser.</p>
+<p align="center"><a href="https://github.com/michidk/undroid/actions/workflows/pages.yml"><img src="https://github.com/michidk/undroid/actions/workflows/pages.yml/badge.svg" alt="Pages build and deployment"></a></p>
+<p align="center"><a href="https://michidk.github.io/undroid/"><strong>Launch Undroid ↗</strong></a> · <a href="#how-it-works">How it works</a> · <a href="#configuration">Configuration</a> · <a href="#build-and-deploy">Build and deploy</a></p>
 
 ## Using Android
 
-Use a current Chromium browser with WebAssembly JSPI. The setup page explains
-the demo before starting the VM. Choose Low (1 core), Medium (2 cores, default),
-or High (4 cores), or adjust CPU count, display size and graphics in Advanced
-settings. Click Launch Android and keep the tab visible during startup. The session reserves 2 GiB of memory. The first visit
-may reload once to enable browser isolation.
+Open [the demo](https://michidk.github.io/undroid/) in a current Chromium browser
+with WebAssembly JSPI support, such as Chrome or Vivaldi.
 
-The interface opens the stock launcher and keeps Android's navigation bar visible.
-Install an ARM64 or universal APK from a local file or HTTPS URL. There is no
-fixed APK size cap; installation depends on available browser memory and Android
-storage.
-F-Droid is an optional preset. Split APK bundles and Google Play services are not
-included, and arbitrary apps are not guaranteed to work. Stop discards apps and
-session changes.
+1. Choose a performance preset. **Medium** uses two guest CPUs and WebGL;
+   Low uses one CPU and a smaller display, and High uses four CPUs.
+2. Click **Launch Android**. Keep the tab visible while Android starts; progress
+   and estimated time remaining appear alongside the phone.
+3. Use the stock launcher and three-button navigation. Upload a local `.apk`,
+   paste an HTTPS APK link, or try the optional F-Droid preset.
 
-Internet access uses configurable WISP relays; offline mode is also available.
-APK URL downloads run inside Android through WISP. Relays carry Android network
-traffic, so choose a relay you trust. Internet connection settings include
-copyable commands for a local WISP server on Windows, macOS and Linux. A
-loopback relay may use `ws://127.0.0.1:8080/`; remote relays on HTTPS require
-`wss://`. Public relays can be slow, and a local relay does not remove CPU
-emulation overhead.
+The session reserves 2 GiB of memory. The first visit may reload once to enable
+browser isolation. Android runs on an emulated ARM64 CPU, so startup and app
+interaction depend on your device. The [architecture overview](#how-it-works) explains how WebGL and CPU emulation
+share the work.
 
-A verified prebooted checkpoint speeds up first visits. Immutable downloads and
-saved startup state can be reused on later launches. Browser storage can be
-unavailable or evicted; failed restoration falls back to normal initialization.
-Startup shows per-step and total ETA ranges. The first successful visible launch
-calibrates timings for that device and configuration. Failed or cancelled starts
-do not train the estimates.
+Use ARM64 or universal APKs. Split APK bundles and Google Play services are not
+included. There is no fixed APK size cap; installation depends on available
+memory and storage, and app compatibility varies. **Stop** discards installed
+apps and changes from the active session.
 
-Android startup and app interaction can still be slow. WebGL is the default;
-software graphics is available in Advanced settings. Acceleration depends on
-your browser, and extra guest CPUs do not guarantee faster apps.
+The Device conditions panel lets you change Android's appearance, battery level
+and charging state. Android follows your browser's color preference by default
+and receives your browser's local date, time and time zone.
+
+### Internet access
+
+Android connects through configurable WISP relays, with an offline option.
+HTTPS APK links download inside Android through the selected relay. Relays carry
+Android's network traffic, so choose one you trust.
+
+For a local relay, open **Internet connection** in setup and use the copyable
+commands for your operating system, then select the local endpoint. Loopback
+addresses may use `ws://127.0.0.1:8080/`; remote relays require `wss://`.
+Public relays can be slow. A local relay can improve network access while CPU
+emulation still runs on your device.
+
+### Startup and saved settings
+
+Undroid reuses downloaded assets and matching startup checkpoints on later
+launches. If browser storage is unavailable or a checkpoint cannot be restored,
+it initializes Android again. Startup ETA ranges learn from successful visible
+launches on your device.
+
+CPU, display, graphics and compilation preferences are remembered after a
+successful launch. Explicit URL parameters override each saved preference.
+Changing CPU count, display size or compilation settings may require a new
+initialization.
+
+## How it works
+
+Undroid runs a real kernel compiled to WebAssembly. Android's ARM64 apps,
+framework and Mesa graphics driver execute through an ARM64 emulator with a
+WebAssembly JIT. For a graphics request, the path through the kernel and browser
+looks like this:
+
+```mermaid
+flowchart TB
+  subgraph browser["Your browser · runs locally on your device"]
+    android["Android apps, framework & Mesa<br/>ARM64 userspace"]
+    cpu["ARM64 emulator<br/>Interpreter + WebAssembly JIT"]
+    kernel["Real Linux kernel<br/>Compiled to WebAssembly"]
+    device["virtio-gpu device<br/>JavaScript host"]
+    virgl["virglrenderer<br/>WebAssembly"]
+    webgl["Browser WebGL2<br/>Browser graphics implementation"]
+    display["wland compositor<br/>Phone display"]
+    android -->|executes ARM64 instructions| cpu
+    cpu -->|system calls, including graphics ioctls| kernel
+    kernel -->|virtio-gpu commands| device
+    device -->|3D command buffers| virgl
+    virgl -->|drawing calls| webgl
+    webgl -->|GPU resource images| display
+  end
+  classDef kernel fill:#2d6544,stroke:#21362a,color:#ffffff
+  class kernel kernel
+```
+
+The kernel handles Android's processes, memory, Binder IPC and device interfaces.
+Its virtio-gpu driver submits commands to the JavaScript device model, which
+forwards 3D work to virglrenderer. That renderer runs in WebAssembly and issues
+WebGL2 drawing calls.
+
+For display, the wland bridge carries GPU resource references and presents their
+images through the browser compositor. This avoids reading each displayed GPU
+frame back into a JavaScript pixel buffer. Screenshots still require readback;
+this is not a guarantee of zero copies throughout the browser's graphics stack.
+
+### Where the responsiveness comes from
+
+- **WebGL graphics:** Android's Mesa/GBM path uses the virtual GPU, and the browser
+  draws supported operations through WebGL2 instead of Android's software path.
+- **More CPU capacity:** the default two guest CPUs let Android services, app
+  threads and composition run concurrently. Four CPUs are available in High.
+- **Less work per frame:** the standard display is 360 × 640; Low uses 240 × 426.
+  Android animations, boot animation and eager shader-cache preparation are disabled.
+- **Correct input:** scaled pointer coordinates and motion before presses let
+  Android receive clicks at the intended location. Readiness checks wait for the
+  launcher, input system and SystemUI to respond.
+- **Reused startup work:** cached assets and matching checkpoints avoid repeating
+  downloads and parts of initialization. They help launch time rather than making
+  Android application code execute faster.
+
+WebGL accelerates graphics. Android app code, ART, layout, Binder and the CPU side
+of composition still run through the ARM64 emulator. A browser can also provide
+WebGL through software rendering, so physical GPU acceleration depends on the
+browser and device. This architecture does not use hardware virtualization.
+
+For implementation details, see the [Android kernel guide](kernel/README.md),
+[graphics integration](pages/graphics.ts) and
+[performance analysis](docs/performance-analysis.md).
 
 ## Configuration
 
-The last successful CPU, display, graphics and compilation settings are remembered
-on this device. Explicit URL parameters override each saved field. Failed starts
-do not replace the last working setup.
-
-Settings are available in the sidebar and in shareable session links:
+Use the setup controls or share a link with these parameters:
 
 | Parameter | Values | Purpose |
 | --- | --- | --- |
 | `apk` | HTTPS APK URL | Install an APK after startup |
-| `cpus` | `1`, `2`, `4` | Select guest CPUs supported by the SMP bundle |
-| `display` | `standard`, `small` | Select 360 × 640 or 240 × 426 before boot |
-| `compile` | `off`, `speed` | Prepare Settings, Launcher and SystemUI with ART |
-| `graphics` | `webgl`, `software` | Select the graphics path |
+| `cpus` | `1`, `2`, `4` | Select the guest CPU count |
+| `display` | `standard`, `small` | Use 360 × 640 or 240 × 426 pixels |
+| `graphics` | `webgl`, `software` | Select graphics; WebGL is the default |
+| `compile` | `off`, `speed` | Prepare built-in apps with ART; defaults to `off` |
+| `net` | `wisp`, `off` | Connect through WISP or stay offline |
+| `wisp` | WebSocket relay URL | Set a relay; repeat for multiple endpoints |
 
-App preparation can take tens of minutes. Changing CPU, display or compilation
-settings changes the cached startup identity and may require initialization again.
-For WebGL, successful `compile=speed` preparation saves only the built-in compiled
-app files in a separate local cache, up to 64 MiB. Later launches restore them
-before Android starts and verify executable ART mappings. The default remains
-`compile=off`; this adds no compiled archive to the Pages download. Clearing saved
-startup also clears this cache. Browser storage may be unavailable or evicted.
+For example, [open setup with two CPUs and a small display](https://michidk.github.io/undroid/?cpus=2&display=small&graphics=webgl).
+For APK links, the UI's share action handles URL encoding.
+
+WebGL is selected initially. If WebGL2 is unavailable, Undroid asks before using
+software graphics; you can disable that fallback. A browser may also provide
+WebGL through a software renderer.
+
+`compile=speed` prepares Settings, Launcher and SystemUI and can take tens of
+minutes. In WebGL sessions, verified compiled files are cached separately on your
+device, up to 64 MiB. Clearing saved startup also clears that cache.
 
 ## Build and deploy
 
-Use Bun for JavaScript tooling. Node 24 with JSPI runs the native verification
-harnesses. The Pages workflow installs the Android SDK and Java 17 to build the
-optional Browser tools APK.
+Use Bun for JavaScript tooling and Node 24 or newer with JSPI for the Android
+verification harnesses. From the repository root:
 
 ```sh
 bun install --frozen-lockfile
 bun run typecheck
 bun run check:pages
+bun run test:android-unit
+bun run test:pages-ui
 ```
 
-[Pages CI](.github/workflows/pages.yml) builds the Android kernel and compressed
-images in this repository, using reusable workflows. It checks Binder and online
-guest CPUs, prepares Android data, captures a verified startup checkpoint and
-packages the static site. Kernel, image, launcher and startup caches are keyed by
-build inputs. There are no dependencies on historical runs from another repository.
-A clean build is substantially slower than a cached website build.
+The [Pages workflow](.github/workflows/pages.yml) builds the Android kernel,
+compressed system/vendor images and Browser tools APK, then prepares startup
+data and a checkpoint. It verifies restoration over HTTP, Settings/Home pointer
+input, WebGL rendering and Android HTTPS through WISP before packaging the site.
+Only `main` deploys to <https://michidk.github.io/undroid/>.
 
-The production site is <https://michidk.github.io/undroid/>. Deployment verifies
-that exact URL, the published commit and the Android runtime assets. The
-Orcastrate-managed workflow check uses `common/actionlint` from
-`michidk/workflows`. Dependency updates use its shared Renovate preset in
-`.github/renovate.json5`, with processing enabled for this maintained fork.
-
-Before uploading the Pages artifact, CI verifies HTTP restoration, launcher
-readiness, real Settings/Home pointer input and Android HTTPS through WISP. The
-complete site must stay below the 998 MB packaging budget. Diagnostic reports are
-workflow artifacts, not repository files.
-
-Pushes and pull requests run checks. Only main deploys to the github-pages
-environment. Enable GitHub Pages with GitHub Actions as its source; the deployment
-URL is https://michidk.github.io/undroid/.
-
-For local packaging, supply a matching Android kernel, compressed images, prepared
-data and startup checkpoint generated by the same build:
+For local packaging, provide matching prepared assets from the same build:
 
 ```sh
-ANDROID_KERNEL=vendor/android/custom-kernel/bundle/unkernel.wasm \
-UNKERNEL_BUNDLE=vendor/android/custom-kernel/bundle/unkernel.wasm \
+ANDROID_KERNEL=vendor/build/bundle/unkernel.wasm \
+UNKERNEL_BUNDLE=vendor/build/bundle/unkernel.wasm \
 ANDROID_DATA_SEED=vendor/android/web \
 ANDROID_STARTUP=vendor/android/startup \
 ANDROID_REQUIRE_SEED=1 bun run build:pages
 bun run preview:pages
 ```
 
-The site is written to dist-pages with relative URLs for GitHub project pages.
-Normal builds reject missing or stale prepared data. The workflow uses
-ANDROID_ALLOW_COLD_BOOT=1 only for its initial data-generation step.
+The output is `dist-pages/`, with relative asset URLs for GitHub project pages.
+To update only the interface in an already prepared output, run
+`bun run build:pages-ui`. Normal packaging rejects missing or stale startup data.
+The workflow shows the full preparation sequence, including the Android SDK,
+Java 17 and build tools needed to produce the assets.
+
+See the [Android guest guide](guest/README.md) for image preparation and the
+[agent guide](AGENTS.md) for implementation ownership and verification rules.
+Dependency updates use the shared [Renovate preset](.github/renovate.json5).
 
 ## Source and licenses
 
-The fork retains the engine and guest source needed to build Android. The former
-upstream desktop website is replaced by pages. Generated plans, local agent state,
-one-off profiling tools, downloaded system images and build output are excluded.
+Undroid builds on [unkernel](https://github.com/pithings/unkernel) and uses a
+pinned Android 13 / LineageOS 20 ARM64 image from
+[Waydroid](https://github.com/waydroid). Its Android setup and browser interface
+live in this repository. Upstream copyright and license notices are preserved.
+
+ARM64 tagged-pointer handling and chunked checkpoint compression are adapted
+from [Tian's Android runner](https://github.com/tian000/unkernel/tree/feat/browser-android-runner).
 
 See [THIRD-PARTY.md](THIRD-PARTY.md), [LICENSE](LICENSE) and
-[LICENSE-MIT](LICENSE-MIT) for attribution and license details.
-
-ARM64 tagged-pointer handling and chunked startup-checkpoint compression are
-adapted from [Tian's Android runner](https://github.com/tian000/unkernel/tree/feat/browser-android-runner).
-The pointer support covers Android's top-byte tags; it does not implement MTE.
+[LICENSE-MIT](LICENSE-MIT) for component licenses and attribution.

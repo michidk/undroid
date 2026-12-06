@@ -1,43 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Pooya Parsa <pooya@pi0.io>
-// obuild config for the `unkernel` npm package (pnpm build).
-//
-//   js/node.ts -> dist/node.mjs   Node entry ("unkernel" under the node condition, "unkernel/node")
-//   js/web.ts  -> dist/web.mjs    web entry ("unkernel" elsewhere, "unkernel/web")
-//   js/cli.ts  -> dist/cli.mjs    `npx unkernel`
-//   vendor/build/bundle/unkernel.wasm -> dist/unkernel.wasm
-//                                 (kernel/build.sh base; UNKERNEL_BUNDLE=path takes
-//                                 another, e.g. a KW_BASE_OUT build; every entry finds it
-//                                 with new URL("./unkernel.wasm", import.meta.url));
-//                                 no distro images (the Node entry and the CLI
-//                                 download them: js/node/distro-fetch.ts, which
-//                                 finds package.json with new URL("..", import.meta.url))
-//   vendor/build/gl-wasm/virgl.{mjs,wasm} -> dist/virgl.{mjs,wasm}
-//                                 the guest GL renderer (gl/wasm/build.sh; UNKERNEL_GL=dir
-//                                 takes another build): the web entry finds it with
-//                                 new URL("./virgl.mjs", import.meta.url) and imports it
-//                                 only for createKernel({ gl }); virgl.mjs finds virgl.wasm
-//                                 next to itself
-//   vendor/build/vk/kwvk-naga.wasm -> dist/kwvk-naga.wasm
-//                                 the guest Vulkan renderer's SPIR-V translator (vk/naga;
-//                                 UNKERNEL_VK=file takes another): the web entry finds it
-//                                 with new URL("./kwvk-naga.wasm", import.meta.url); optional
-//                                 (a warning without it, and createKernel({ vk }) fails at the
-//                                 guest's first Vulkan instance)
-//   js/node/worker-entry.ts       the kernel worker (createKernel({ worker: true })) on
-//   js/web/web-worker-entry.ts    Node and in browsers, each bundled into one minified ES
-//                                 module and inlined as a string where js/node/worker.ts
-//                                 and js/web/worker.ts start it (WORKERS)
-//   js/node/cpu-entry.ts          a secondary CPU of an SMP kernel on Node, inlined the
-//                                 same way where js/node/cpu.ts starts it: in the Node
-//                                 entries and inside the Node kernel worker (WORKERS)
-//   js/web/web-cpu-entry.ts       the same in browsers, inlined as a Blob URL where
-//                                 js/web/cpu.ts starts it: in the web entry and inside
-//                                 the web kernel worker (WORKERS)
-//   js/node/wasi-entry.ts         a guest WASI program's worker (serveWasiPrograms()), on
-//   js/web/web-wasi-entry.ts      Node and in browsers, inlined where js/node/wasi.ts and
-//                                 js/web/wasi.ts start it, in the Node entries and the web
-//                                 entry (WORKERS)
+// Bundle the Android runtime and inline its kernel and CPU workers.
 
 import { realpathSync } from "node:fs";
 import { copyFile, readFile, readdir, stat } from "node:fs/promises";
@@ -49,7 +12,6 @@ import { defineBuildConfig } from "obuild/config";
 const WASM = process.env.UNKERNEL_BUNDLE || "vendor/build/bundle/unkernel.wasm";
 const GL_DIR = process.env.UNKERNEL_GL || "vendor/build/gl-wasm";
 const GL_FILES = ["virgl.mjs", "virgl.wasm"];
-const VK_WASM = process.env.UNKERNEL_VK || "vendor/build/vk/kwvk-naga.wasm";
 
 /**
  * Worker entries and the module that starts each one with
@@ -71,10 +33,8 @@ interface WorkerSpec {
 	nested?: string[];
 }
 const WORKERS: WorkerSpec[] = [
-	{ name: "cpu", starter: "js/node/cpu.ts", entry: "js/node/cpu-entry.ts", platform: "node", wrap: (s: string) => s, entries: ["node.mjs", "cli.mjs"] },
-	{ name: "node", starter: "js/node/worker.ts", entry: "js/node/worker-entry.ts", platform: "node", wrap: (s: string) => s, entries: ["node.mjs", "cli.mjs"], nested: ["cpu"] },
-	{ name: "wasi", starter: "js/node/wasi.ts", entry: "js/node/wasi-entry.ts", platform: "node", wrap: (s: string) => s, entries: ["node.mjs", "cli.mjs"] },
-	{ name: "webwasi", starter: "js/web/wasi.ts", entry: "js/web/web-wasi-entry.ts", platform: "browser", wrap: (s: string) => `inlineWasiUrl(${s})`, entries: ["web.mjs"] },
+	{ name: "cpu", starter: "js/node/cpu.ts", entry: "js/node/cpu-entry.ts", platform: "node", wrap: (s: string) => s, entries: ["node.mjs"] },
+	{ name: "node", starter: "js/node/worker.ts", entry: "js/node/worker-entry.ts", platform: "node", wrap: (s: string) => s, entries: ["node.mjs"], nested: ["cpu"] },
 	{ name: "webcpu", starter: "js/web/cpu.ts", entry: "js/web/web-cpu-entry.ts", platform: "browser", wrap: (s: string) => `inlineCpuUrl(${s})`, entries: ["web.mjs"] },
 	{ name: "web", starter: "js/web/worker.ts", entry: "js/web/web-worker-entry.ts", platform: "browser", wrap: (s: string) => `inlineWorkerUrl(${s})`, entries: ["web.mjs"], nested: ["webcpu"] },
 ];
@@ -169,7 +129,7 @@ export default defineBuildConfig({
 	entries: [
 		{
 			type: "bundle",
-			input: ["./js/node.ts", "./js/web.ts", "./js/cli.ts"],
+			input: ["./js/node.ts", "./js/web.ts"],
 			license: false, // no bundled dependencies
 		},
 	],
@@ -197,7 +157,7 @@ export default defineBuildConfig({
 		},
 		rolldownOutput(output) {
 			// Name the shared chunks after what they hold: dist/_chunks/core.mjs
-			// (universal) and node.mjs (Node-only code shared by node.mjs and cli.mjs).
+			// (universal) and node.mjs (Node-only runtime).
 			const split = output.codeSplitting as { groups?: Array<{ name: string; test: RegExp }> } | undefined;
 			split?.groups?.unshift(
 				// Sources only: rolldown-plugin-dts runs .d.ts modules through the same graph.
@@ -209,8 +169,7 @@ export default defineBuildConfig({
 			const dist = path.join(ctx.pkgDir, "dist");
 			await copyFile(path.resolve(ctx.pkgDir, WASM), path.join(dist, "unkernel.wasm"));
 			for (const f of GL_FILES) await copyFile(path.resolve(ctx.pkgDir, GL_DIR, f), path.join(dist, f));
-			if ((await stat(path.resolve(ctx.pkgDir, VK_WASM)).catch(() => null))?.isFile()) await copyFile(path.resolve(ctx.pkgDir, VK_WASM), path.join(dist, "kwvk-naga.wasm"));
-			else console.warn(`unkernel: ${VK_WASM} is missing (vk/naga): dist/ has no Vulkan translator, createKernel({ vk }) fails at the guest's first Vulkan instance`);
+
 			// The files an entry loads (itself and its chunks) and its bare imports.
 			const reach = async (entry: string) => {
 				const files = new Map<string, string>(), bare: Array<[string, string]> = [];
@@ -235,7 +194,7 @@ export default defineBuildConfig({
 				throw new Error(`dist/web.mjs imports "${spec}" (via ${file}); the web entry must stay free of Node built-ins and dependencies`);
 			// Each entry carries its own platform's kernel worker inlined as a string and not the
 			// other's, and nothing refers to a worker's source file.
-			for (const entry of ["node.mjs", "web.mjs", "cli.mjs"]) {
+			for (const entry of ["node.mjs", "web.mjs"]) {
 				const { files } = await reach(entry);
 				for (const w of WORKERS) {
 					const has = [...files.values()].some((code) => code.includes(workerMark(w.name)));
@@ -245,17 +204,15 @@ export default defineBuildConfig({
 			}
 			for (const f of [...(await readdir(dist)), ...(await readdir(path.join(dist, "_chunks")).catch(() => [])).map((c) => `_chunks/${c}`)]) {
 				const code = f.endsWith(".mjs") ? await readFile(path.join(dist, f), "utf8") : "";
-				for (const name of ["worker-entry", "cpu-entry", "wasi-entry"])
+				for (const name of ["worker-entry", "cpu-entry"])
 					if (code.includes(name)) throw new Error(`dist/${f} refers to ${name}: a worker was not inlined`);
 			}
-			// The bundled-kernel URL and the package root (fetchDistro) must be resolved relative to
+			// The bundled-kernel URL must be resolved relative to
 			// the entry itself, not a shared chunk.
-			for (const entry of ["node.mjs", "web.mjs", "cli.mjs"]) {
+			for (const entry of ["node.mjs", "web.mjs"]) {
 				const code = await readFile(path.join(dist, entry), "utf8");
 				if (!code.includes(`new URL("./unkernel.wasm", import.meta.url)`))
 					throw new Error(`dist/${entry} does not locate unkernel.wasm next to itself`);
-				if (entry !== "web.mjs" && !code.includes(`new URL("..", import.meta.url)`))
-					throw new Error(`dist/${entry} does not locate the package root (fetchDistro) from itself`);
 			}
 			const chunks = await readdir(path.join(dist, "_chunks")).catch(() => []);
 			for (const c of chunks.filter((f) => f.endsWith(".mjs"))) {
@@ -268,7 +225,7 @@ export default defineBuildConfig({
 			// virgl.mjs finds virgl.wasm next to itself.
 			if (!web.files.get("web.mjs")!.includes(`new URL("./virgl.mjs", import.meta.url)`))
 				throw new Error("dist/web.mjs does not locate virgl.mjs next to itself");
-			for (const entry of ["node.mjs", "web.mjs", "cli.mjs"])
+			for (const entry of ["node.mjs", "web.mjs"])
 				for (const [file] of (await reach(entry)).files)
 					if (GL_FILES.includes(path.basename(file))) throw new Error(`dist/${entry} imports ${file} statically; the GL renderer must load only for createKernel({ gl })`);
 			if (!(await readFile(path.join(dist, "virgl.mjs"), "utf8")).includes(`new URL("virgl.wasm",import.meta.url)`))
@@ -278,7 +235,7 @@ export default defineBuildConfig({
 				const mod = await import(`${pathToFileURL(path.join(dist, entry)).href}?check=${Date.now()}`);
 				if (typeof mod.createKernel !== "function") throw new Error(`dist/${entry} has no createKernel export`);
 			}
-			console.log(`unkernel: dist/unkernel.wasm and the GL renderer (virgl.mjs, virgl.wasm) copied; web entry is free of Node imports; kernel, CPU and WASI program workers inlined; entries link; ${chunks.length} shared chunk(s)`);
+			console.log(`unkernel: dist/unkernel.wasm and the GL renderer (virgl.mjs, virgl.wasm) copied; web entry is free of Node imports; kernel and CPU workers inlined; entries link; ${chunks.length} shared chunk(s)`);
 		},
 	},
 });

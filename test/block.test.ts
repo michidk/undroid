@@ -656,9 +656,9 @@ test("HttpBase read-ahead: chunks arrive streamed, so a read waits only for its 
 		const b = await HttpBase.open(s.url, { prefetch: false });
 		await b.read(4 * CS, 4096);   // chunk 4: lazy (chunk 3 is not here)
 		await b.read(5 * CS, 4096);   // chunk 5: lazy, after chunk 4: read-ahead of chunks 6-9, held after chunk 6
-		assert.deepEqual(s.ranges.at(-1), [6 * CS, 10 * CS]);
 		const r6 = await Promise.race([Promise.resolve(b.read(6 * CS, 4096)), new Promise((r) => setTimeout(() => r("timeout"), 2000))]);
 		assert.deepEqual(r6, s.img.subarray(6 * CS, 6 * CS + 4096));
+		assert.deepEqual(s.ranges.at(-1), [6 * CS, 10 * CS]);
 		const r7 = b.read(7 * CS, 4096);
 		assert.ok(r7 instanceof Promise);
 		gate.resolve();
@@ -668,31 +668,6 @@ test("HttpBase read-ahead: chunks arrive streamed, so a read waits only for its 
 		gate.resolve();
 		await s.close();
 	}
-});
-
-// The distro header's background field and HttpBase's background tier
-// (HttpBaseOptions.background).
-test("readDistroHeader: a 136-byte header adds background; the 128-byte one has none", async () => {
-	const { readDistroHeader } = await import("../js/core/block.ts");
-	const head = (len: number, size: number, prefetch: number, background?: number) => {
-		const b = new Uint8Array(256), dv = new DataView(b.buffer);
-		b.set(new TextEncoder().encode("KWDISTRO"));
-		dv.setUint32(8, 1, true);
-		dv.setUint32(12, len, true);
-		dv.setBigUint64(16, BigInt(size), true);
-		dv.setBigUint64(24, BigInt(prefetch), true);
-		b.set(new TextEncoder().encode("debian"), 32);
-		b.set(new TextEncoder().encode("debian-13-x"), 64);
-		if (background !== undefined) dv.setBigUint64(128, BigInt(background), true);
-		return b;
-	};
-	const MiB = 1024 * KiB;
-	assert.deepEqual(readDistroHeader(head(128, 72 * MiB, 3 * MiB, 20 * MiB), 72 * MiB),
-		{ size: 72 * MiB, prefetch: 3 * MiB, background: 0, distro: "debian", image: "debian-13-x" });
-	assert.equal(readDistroHeader(head(136, 72 * MiB, 3 * MiB, 20 * MiB), 72 * MiB)?.background, 20 * MiB);
-	assert.equal(readDistroHeader(head(136, 72 * MiB, 3 * MiB, 99 * MiB))?.background, 72 * MiB);   // capped at the size
-	assert.equal(readDistroHeader(head(136, 72 * MiB, 3 * MiB, 2 * MiB))?.background, 0);   // not past the prefetch: none
-	assert.equal(readDistroHeader(head(136, 72 * MiB, 3 * MiB, 20 * MiB).subarray(0, 128))?.background, 0);
 });
 
 test("HttpBase background: once the image was read and the boot is quiet, [prefetch, background) comes in sequential pieces; reads in it need no request", async () => {

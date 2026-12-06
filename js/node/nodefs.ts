@@ -28,8 +28,7 @@
 // same `dir` (Node has no openat2 RESOLVE_BENEATH to resolve atomically
 // below `dir`).
 //
-// Owners: every file shows uid and gid 1000 (FS_DEFAULT_OWNER: the distro
-// images' user, the guest's default), and chown is accepted and ignored,
+// Owners: every file shows uid and gid 1000 (FS_DEFAULT_OWNER, the guest's default), and chown is accepted and ignored,
 // since host and guest ids mean different users.
 // Permission bits, sizes, times, hard link counts and inode numbers
 // (st_dev, st_ino, in readdir too) are the host's, except that a Windows

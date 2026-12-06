@@ -1,22 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Pooya Parsa <pooya@pi0.io>
-# mkfs.erofs, fsck.erofs and dump.erofs for the distro images, built from
-# pinned sources (erofs-utils, lz4, zstd: versions and SHA-256 in
-# pins.sh) into vendor/toolchain/erofs-utils/bin, without autotools and
-# without system libraries: a fixed config.h, the sources compiled directly
-# with zig cc (static, musl), lz4 and zstd linked in from their own sources.
-# No zlib, liblzma, libdeflate, libuuid, selinux, FUSE, OCI or S3: the
-# images need lz4hc (default) or zstd, plain tar input and a fixed UUID.
-# erofs-utils-patches/*.patch are applied in name order (patch -p1; one that
-# does not apply fails the build): file data in tar stream order and the
-# metadata zone at the front (--sort=tar, --nofrag-first, --MZ-front; see
-# the patch).
-#
-#   guest/tools/erofs-utils.sh    builds unless the stamp is current (this
-#                                 script without its comments, the patches,
-#                                 the pins, zig's version), prints the bin
-#                                 directory
+# Build pinned mkfs.erofs, fsck.erofs and dump.erofs for Android image packing.
+# Sources and static compression libraries are pinned in pins.sh.
+# Print the tool directory; reuse it while script, pins and Zig match.
 set -euo pipefail
 
 . "$(dirname "$0")/../lib/env.sh"   # root, vendor, zig, fetch_verified
@@ -25,8 +12,7 @@ need_zig
 dest="$vendor/toolchain/erofs-utils"
 dl="$vendor/downloads"
 stamp="$dest/.stamp"
-patches=("$(dirname "${BASH_SOURCE[0]}")"/erofs-utils-patches/*.patch)
-want="$(grep -v '^[[:space:]]*#' "${BASH_SOURCE[0]}" | sha256sum | cut -c1-16) $(cat "${patches[@]}" | sha256sum | cut -c1-16) $EROFS_UTILS_VERSION $LZ4_VERSION $ZSTD_VERSION $("$zig" version)"
+want="$(grep -v '^[[:space:]]*#' "${BASH_SOURCE[0]}" | sha256sum | cut -c1-16) $EROFS_UTILS_VERSION $LZ4_VERSION $ZSTD_VERSION $("$zig" version)"
 if [ -x "$dest/bin/mkfs.erofs" ] && [ "$(cat "$stamp" 2>/dev/null)" = "$want" ]; then
 	echo "$dest/bin"
 	exit 0
@@ -43,11 +29,6 @@ for t in "erofs-utils-$EROFS_UTILS_VERSION" "lz4-$LZ4_VERSION" "zstd-$ZSTD_VERSI
 	tar -xzf "$dl/$t.tar.gz" -C "$src"
 done
 e="$src/erofs-utils-$EROFS_UTILS_VERSION" l="$src/lz4-$LZ4_VERSION/lib" z="$src/zstd-$ZSTD_VERSION/lib"
-for p in "${patches[@]}"; do
-	patch -d "$e" -p1 --forward --batch --no-backup-if-mismatch -s < "$p" ||
-		{ echo "erofs-utils: ${p##*/} does not apply to erofs-utils $EROFS_UTILS_VERSION" >&2; exit 1; }
-done
-
 # What configure would find on a Linux host with lz4 and zstd and nothing
 # else optional; multi-threaded compression (-E... --workers) as upstream's
 # default build.

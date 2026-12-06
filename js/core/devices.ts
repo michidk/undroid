@@ -11,20 +11,8 @@
 // direct networking; js/web/devices.ts: the IndexedDB data disk and HTTP
 // disks with a saved overlay). js/core imports neither.
 //
-// Only kinds somebody uses exist:
-//   disks  "file"  a disk image file (Node: FileDisk, or with snapshot an
-//                  in-memory overlay over it; the CLI's --disk, --data)
-//          "http"  an image served with HTTP Range support under an
-//                  overlay (in memory; in browsers saved in IndexedDB
-//                  under `persist`; the CLI's --disk URL, openHttpDisk()),
-//                  or with readOnly read straight from the server (a
-//                  distro image)
-//          "data"  the persistent data disk (browsers: IndexedDB, from the
-//                  kernel bundle's unkernel.datadisk template or bytes;
-//                  the page's /data, openDataDisk())
-//   net    a NetStack over a backend: "direct" (Node: host sockets, the
-//          CLI's default) or "wisp" (a Wisp server; everywhere, with
-//          `routes` answered by fetch(), net-fetch.ts)
+// Disk specs are files on Node or HTTP images on either platform.
+// Network specs select host sockets for verification or configurable WISP relays.
 
 import { BaseDisk, CowDisk, F_RO, HttpBase, type BlockDevice, type CowDiskStats } from "./block.ts";
 import { BootError } from "./load.ts";
@@ -49,7 +37,7 @@ export interface FileDiskSpec extends SpecCommon {
 	path: string;
 	/** Refuse writes. */
 	readOnly?: boolean;
-	/** Writes go to an in-memory overlay and are lost at exit (the CLI's --snapshot). */
+	/** Writes go to an in-memory overlay and are lost at exit . */
 	snapshot?: boolean;
 }
 
@@ -63,26 +51,11 @@ export interface HttpDiskSpec extends SpecCommon {
 	persist?: string;
 	/** No overlay: the guest's writes fail (EROFS), and every range must come from the image first seen (HttpBase strict). `persist` is ignored. */
 	readOnly?: boolean;
-	/** Bytes to fetch ahead at open, in one streaming request (HttpBaseOptions.prefetch); default: what the image's distro header says; false: none. */
+	/** Bytes to fetch ahead at open, in one streaming request (HttpBaseOptions.prefetch); default: none. */
 	prefetch?: number | false;
 }
 
-/** The persistent data disk (browsers: IndexedDB; see js/web/disk.ts openDataDisk()). */
-export interface DataDiskSpec extends SpecCommon {
-	kind: "data";
-	/** A kwsparse image (gzipped or not), or "bundled": the kernel module's unkernel.datadisk section. */
-	template: Uint8Array | "bundled";
-	/** "persistent" (default; the caller holds the one-tab lock) or "snapshot" (memory only, e.g. another tab owns it). */
-	mode?: "persistent" | "snapshot";
-	/** Store name and format version (default "kwdata", "v1"). */
-	name?: string;
-	version?: string;
-	snapshotLimit?: number;
-	/** The disk's size in bytes: a new or smaller saved disk is made or grown this large, never shrunk (openDataDisk()'s `size`). */
-	size?: number;
-}
-
-export type DiskSpec = FileDiskSpec | HttpDiskSpec | DataDiskSpec;
+export type DiskSpec = FileDiskSpec | HttpDiskSpec;
 
 /** The network device: a NetStack over a backend. */
 export interface NetSpec extends SpecCommon {
@@ -104,12 +77,10 @@ export type NetBackendSpec = NetSpec["backend"];
 
 /** What a factory gets besides its spec. */
 export interface DeviceContext {
-	/** The kernel module (for "bundled" templates). */
-	module: WebAssembly.Module;
 	log: (msg: string) => void;
 	/** A save of disk `index` failed (e.g. QuotaExceededError); the guest sees EIO for that flush. */
 	onDiskError: (index: number, error: unknown) => void;
-	/** The disk's index in the specs (-1: the distro image). */
+	/** The disk's index in the specs (-1: the Android image). */
 	index: number;
 }
 
@@ -228,13 +199,9 @@ export interface DiskState {
 	overlayBlocks?: number;
 	/** CowDisk: bytes of block data held in memory. */
 	memBytes?: number;
-	/** CowDisk with a store: blocks the store holds, its name, whether it was seeded now, and its identity. */
+	/** CowDisk with a store: blocks the store holds and its name. */
 	storedBlocks?: number;
 	store?: string;
-	seeded?: boolean;
-	identity?: string;
-	/** CowDisk: why it is not the persistent disk (e.g. "in memory only, started from the template"). */
-	notice?: string;
 	/** CowDisk: saves no longer reach the store (detached before an import or reset). */
 	detached?: boolean;
 	cow?: CowDiskStats;
@@ -252,11 +219,8 @@ export function diskState(d: BlockDevice, index: number, kind: string): DiskStat
 		if (d.store) {
 			s.storedBlocks = d.stored.size;
 			s.store = d.store.name;
-			s.seeded = d.seeded;
-			s.identity = d.identity;
 			s.detached = !d.persistent;
 		}
-		if (d.notice) s.notice = d.notice;
 		s.cow = { ...d.stats };
 	}
 	return s;

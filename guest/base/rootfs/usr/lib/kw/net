@@ -4,7 +4,7 @@
 # /usr/lib/kw/net (the kw layer): the network, with the base's busybox: lo,
 # and eth0 by DHCP when the host provides kwnet (js/core/net.ts); the lease
 # is applied by /usr/lib/kw/udhcpc.
-# "net background" (the base shell's sysinit, Debian's kw-init) brings the
+# "net background" (the bootstrap sysinit) brings the
 # links up and leaves DHCP to a job that holds /run/kw-net.lock until it
 # ends, so the boot goes on meanwhile; that job's failure goes to
 # /run/kw-net.msg, not to the console, where the prompt may be by then.

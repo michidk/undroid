@@ -24,7 +24,7 @@
 //     byte pipe that knows nothing of vtest. Resource ids are the client's
 //     own, so two such clients at once collide.
 //   inline (KW_VIRGL_INLINE)   protocol version 3 without fds, as
-//     gl/bridge/vtest-bridge.c speaks it to the page: the client side keeps
+//     the inline decoder expects: the client side keeps
 //     the memfds; RESOURCE_CREATE2 and RESOURCE_CREATE_BLOB get no fd here,
 //     the backing store is module memory; TRANSFER_PUT2's length counts its
 //     data (padded to 4 bytes), which follows the command and is copied into

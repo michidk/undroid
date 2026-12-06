@@ -21,14 +21,11 @@ import { fetchOver } from "./http.ts";
 import { CommandTable, parseCommands, type CommandsOption, type HostCommand } from "./commands.ts";
 import { MountTable, parseMounts, snapshotMountMismatch, type FsSource, type Mount, type MountOptions, type MountsOption } from "./mounts.ts";
 import { prepareGl, startGl, type GlHost, type GlOption } from "./gl.ts";
-import { prepareVk, startVk, type VkHost, type VkOption, type VkPlatform } from "./vk.ts";
-import { prepareVa, startVa, type VaHost, type VaOption } from "./va.ts";
 import { inlineGpuLink, VirglGpuBackend } from "./gl-gpu.ts";
 import { Kernel, bundledBoot, moduleIsMemory64, type ExitResult, type KernelStats, type MemoryStage, type NetDevice } from "./kernel.ts";
 import { BootError, loadBytes, loadKernelModule, type BytesSource, type DownloadProgress, type KernelSource } from "./load.ts";
 import { NetStack, type NetBackend, type NetStats } from "./net.ts";
 import { buildDisks, buildNet, isNetSpec, type DeviceRegistry, type DiskSpec, type NetSpec, type SkippedDisk } from "./devices.ts";
-import { openDistro, type DistroInfo, type DistroSource } from "./distro.ts";
 import { ConsoleOutput } from "./output.ts";
 import { snapshotCpuMismatch, type KernelSnapshot, type SnapshotOptions } from "./snapshot.ts";
 import { checkWorkerOptions, createKernelInWorker, type WorkerKernel } from "./worker-host.ts";
@@ -79,7 +76,7 @@ export interface CreateKernelOptions {
 	 * The kernel: a URL (a path or file: URL on Node), bytes, a Response or
 	 * a compiled WebAssembly.Module. Default: the bundled kernel
 	 * (unkernel.wasm next to the entry: the kernel and the base initramfs,
-	 * which boots `distro`, or without one the base shell).
+	 * which provides the Android bootstrap environment).
 	 */
 	kernel?: KernelSource;
 	/**
@@ -102,30 +99,11 @@ export interface CreateKernelOptions {
 	/**
 	 * kwblk disks: /dev/wda, wdb, ... (CowDisk, HttpBase-backed disks,
 	 * FileDisk on Node, or your own BlockDevice), or specs (devices.ts:
-	 * plain data such as { kind: "file", path } on Node or { kind: "data",
-	 * template: "bundled" } in browsers), which the instance builds, owns
+	 * plain data such as { kind: "file", path } on Node or
+	 * { kind: "http", url } in browsers), which the instance builds, owns
 	 * and closes at exit. Worker mode takes specs only.
 	 */
 	disks?: Array<BlockDevice | DiskSpec>;
-	/**
-	 * A distro image for the base initramfs of the bundled kernel
-	 * (unkernel.wasm, which mounts the disk labelled kwroot read-only under
-	 * the root overlay and runs its /sbin/init; without one it starts a
-	 * base shell: busybox, the kw tools, kwtty): an erofs or ext4 image, attached read-only as the first
-	 * disk (/dev/wda), before `disks` (whose indices, as in DiskState,
-	 * onDiskError and WorkerKernel.detachDisk(), stay those of `disks`). A
-	 * path or file: URL (Node), an http(s) URL served with Range support,
-	 * read lazily and never cached across sessions (browsers: relative to
-	 * the page), a disk spec (made read-only: { kind: "file", path } on
-	 * Node, { kind: "http", url }), or a BlockDevice (inline only; wrapped
-	 * read-only). The guest never writes it. In a snapshot it is the first
-	 * disk, identified by its content (DistroDisk). Needs an initramfs: the
-	 * bundled one by default, or `initrd`, unless `cmdline` is given. On
-	 * Node, fetchDistro("alpine") gives the path of a named one (from the
-	 * release of the package's version, downloaded once); in browsers, pass
-	 * the URL of an image you host.
-	 */
-	distro?: DistroSource;
 	/**
 	 * Network: a NetBackend (wrapped in a NetStack), a NetStack, any
 	 * NetDevice, or a spec ({ kind: "net", backend: { kind: "direct" } } on
@@ -230,45 +208,8 @@ export interface CreateKernelOptions {
 	 * `restore`, the snapshot's links are replaced by these.
 	 */
 	commands?: CommandsOption;
-	/**
-	 * Guest GL (gl.ts, .agents/gl.md): the guest's Mesa renders through
-	 * virglrenderer compiled to wasm on one WebGL2 context of this thread
-	 * (an OffscreenCanvas; frames come back to the guest by readback). The
-	 * module (virgl.mjs and virgl.wasm next to the web entry) is fetched only
-	 * with `gl`, and only on the guest's first GL use (`gl.eager`: before the
-	 * boot); the host listens on vsock port 1019 and starts the guest's
-	 * forwarder (`kwbox vtest`) through kwtty, after which GL
-	 * programs run with GALLIUM_DRIVER=virpipe LIBGL_ALWAYS_SOFTWARE=1
-	 * (Debian: Mesa from apt). true, or options. Needs vsock and WebGL2:
-	 * where there is none (Node) it is ignored with a log line, unless
-	 * `renderer` gives one. With `gpu` the same renderer gives the virtio-gpu
-	 * device 3D (see gpu). Default false.
-	 */
+	/** Android virtio-gpu 3D through WebGL2. Requires gpu and a WebGL2 context. */
 	gl?: GlOption;
-	/**
-	 * Guest Vulkan (vk.ts, vk/PROTOCOL.md): the guest's ICD
-	 * (/usr/lib/kw/libvulkan_kw.so, found by the Vulkan loader through
-	 * /usr/share/vulkan/icd.d/kw_icd.json) sends Vulkan over vsock port 1021
-	 * to a renderer on this thread's WebGPU device; SPIR-V is translated to
-	 * WGSL by kwvk-naga.wasm (next to the web entry). The device, the
-	 * renderer and the translator load only on the guest's first Vulkan
-	 * instance. true, or options. Needs vsock and WebGPU: where there is no
-	 * navigator.gpu (Node) it is ignored with a log line, unless `vk.device`
-	 * gives a device. Default false.
-	 */
-	vk?: VkOption;
-	/**
-	 * Guest VA-API (va.ts, va/PROTOCOL.md): the guest's libva driver
-	 * (kw_drv_video.so, which libva loads for the virtio-gpu device as
-	 * virtio_gpu_drv_video.so) sends each picture over vsock port 1024 to a
-	 * WebCodecs VideoDecoder on this thread and reads it back as NV12
-	 * (VP9 profile 0, H.264, AV1 Main and HEVC Main where WebCodecs decodes
-	 * them; decode only). Nothing is asked of WebCodecs before the
-	 * guest's first connection. true, or options. Needs vsock and
-	 * VideoDecoder: where there is none (Node) it is ignored with a log
-	 * line. Default false.
-	 */
-	va?: VaOption;
 	/** Initial console size (cols x rows); resize() changes it later. */
 	consoleSize?: { cols: number; rows: number };
 	/** Console output, from the first byte. */
@@ -402,14 +343,10 @@ export interface Platform {
 	absoluteUrl?: (src: string) => string | undefined;
 	/** The device kinds this platform builds from specs (devices.ts). */
 	devices?: DeviceRegistry;
-	/** A distro path or URL as a read-only disk spec (Node: a file or an http(s) URL; browsers: an absolute http(s) URL). */
-	distroSpec?: (src: string | URL) => DiskSpec;
 	/** Start the profiler's time sampler thread (profile.ts); without it there are no time samples. */
 	spawnSampler?: (init: SamplerInit) => SamplerHandle;
 	/** The wasm GL renderer's module (virgl.mjs, the `gl` option); without it `gl` needs a module or a renderer. */
 	glModule?: () => URL;
-	/** The guest Vulkan renderer (the `vk` option): its modules and the translator's wasm (kwvk-naga.wasm); web entry only. */
-	vk?: () => VkPlatform;
 }
 
 /**
@@ -419,8 +356,6 @@ export interface Platform {
 export interface KernelHandle {
 	/** The command line it booted with. */
 	readonly cmdline: string;
-	/** The distro image (the `distro` option) as the host read it, or undefined. */
-	readonly distro: DistroInfo | undefined;
 	/** Settles when the kernel exits: halt (power off 0, halt 1, restart 2), panic 253, trap 254, fatal 255, or stop(). */
 	readonly exited: Promise<ExitResult>;
 	/** Console output as a stream: the first access gets everything since boot (the last 1 MiB); closes at exit. */
@@ -559,10 +494,6 @@ export interface KernelHandle {
 	readonly transport: KernelTransport;
 	/** With the gl option, where it could start: the renderer's host side (ready, stats); it runs on this thread in both modes. */
 	readonly gl: GlHost | undefined;
-	/** With the vk option, where it could start: the Vulkan renderer's host side (status, stats); on this thread in both modes. */
-	readonly vk: VkHost | undefined;
-	/** With the va option, where it could start: the VA-API decoder's host side (status, stats); on this thread in both modes. */
-	readonly va: VaHost | undefined;
 }
 
 function isBackend(n: NetDevice | NetBackend): n is NetBackend {
@@ -578,8 +509,6 @@ export class KernelInstance implements KernelHandle {
 	readonly cmdline: string;
 	/** The network device, if any. */
 	readonly net: NetDevice | undefined;
-	/** The distro image (the `distro` option) as the host read it, or undefined. */
-	distro: DistroInfo | undefined = undefined;
 	/** Disks whose spec was optional and could not be built, and why. */
 	skippedDisks: SkippedDisk[] = [];
 	/** Disks built from specs: the instance closes them at exit. */
@@ -594,8 +523,7 @@ export class KernelInstance implements KernelHandle {
 	#mounts = new MountTable(undefined, () => {});
 	#commands = new CommandTable(undefined, () => {});
 	#gl: GlHost | undefined;
-	#vk: VkHost | undefined;
-	#va: VaHost | undefined;
+
 
 	/** @internal Use createKernel(). */
 	constructor(kernel: Kernel, module: WebAssembly.Module, cmdline: string, net: NetDevice | undefined, compileMs: number) {
@@ -608,8 +536,7 @@ export class KernelInstance implements KernelHandle {
 		if (kernel.shm.enabled) this.#shm = inlineShm(kernel.shm);
 		this.exited = kernel.exited.then((res) => {
 			this.#gl?.shutdown();
-			this.#vk?.shutdown();
-			this.#va?.shutdown();
+
 			this.#commands.shutdown();
 			this.#mounts.shutdown();
 			this.#vsock?.shutdown();
@@ -667,28 +594,6 @@ export class KernelInstance implements KernelHandle {
 	/** With the gl option: the GL renderer's host side (gl.ts), or undefined. */
 	get gl(): GlHost | undefined {
 		return this.#gl;
-	}
-
-	/** @internal createKernel's `vk`, once the kernel runs. */
-	attachVk(vk: VkHost | undefined): void {
-		this.#vk = vk;
-		if (vk && this.kernel.result) vk.shutdown();
-	}
-
-	/** With the vk option: the Vulkan renderer's host side (vk.ts), or undefined. */
-	get vk(): VkHost | undefined {
-		return this.#vk;
-	}
-
-	/** @internal createKernel's `va`, once the kernel runs. */
-	attachVa(va: VaHost | undefined): void {
-		this.#va = va;
-		if (va && this.kernel.result) va.shutdown();
-	}
-
-	/** With the va option: the VA-API decoder's host side (va.ts), or undefined. */
-	get va(): VaHost | undefined {
-		return this.#va;
 	}
 
 	/** createKernel's `mounts` and `commands` first (see KernelHandle.spawn()). */
@@ -1000,19 +905,14 @@ export async function createKernelOn(platform: Platform, opts: CreateKernelOptio
 	if (mountsWhy) throw new BootError("boot", `snapshot: ${mountsWhy}`);
 	// gl (and gpu): before the boot, as the device offers virgl when the driver probes; the renderer
 	// itself loads on the guest's first GL use unless gl.eager (gl.ts).
-	const glPrep = prepareGl(opts.gl, !!opts.gpu, !!vopt && !raw, platform.glModule?.(), opts.log ?? ((m: string) => console.error(m)), !!opts.restore);
-	// vk: nothing loads before the guest's first Vulkan instance (vk.ts).
-	const vkPrep = prepareVk(opts.vk, !!vopt && !raw, platform.vk?.(), opts.log ?? ((m: string) => console.error(m)));
-	// va: nothing is asked of WebCodecs before the guest's first VA-API connection (va.ts).
-	const vaPrep = prepareVa(opts.va, !!vopt && !raw, opts.log ?? ((m: string) => console.error(m)));
+	const glPrep = prepareGl(opts.gl, !!opts.gpu, platform.glModule?.(), opts.log ?? ((m: string) => console.error(m)), !!opts.restore);
 	if (opts.worker) {
 		checkWorkerOptions(platform, opts);
 		const vm = await createKernelInWorker(platform, opts, progress, glPrep?.gpu, mounts);
 		vm.startMounts(mounts);
 		vm.startCommands(commands);
-		vm.attachGl(startGl(glPrep, vm.vsock, opts.log ?? ((m: string) => console.error(m))));
-		vm.attachVk(startVk(vkPrep, vm.vsock, opts.log ?? ((m: string) => console.error(m))));
-		vm.attachVa(startVa(vaPrep, vm.vsock, opts.log ?? ((m: string) => console.error(m)), glPrep?.gpu));
+		vm.attachGl(startGl(glPrep, opts.log ?? ((m: string) => console.error(m))));
+
 		return vm;
 	}
 	const loadOpts = { signal, readFile: platform.readFile, onProgress: progress };
@@ -1031,22 +931,11 @@ export async function createKernelOn(platform: Platform, opts: CreateKernelOptio
 	const bundled = bundledBoot(module);
 	const initrd = initrdBytes === undefined ? bundled.initrd ?? null : initrdBytes;
 	const log = opts.log ?? ((m: string) => console.error(m));
-	const devCtx = { module, log, onDiskError: (i: number, e: unknown) => { try { opts.onDiskError?.(i, e); } catch {} } };
-	if (opts.distro !== undefined && !initrd && opts.cmdline === undefined && !opts.restore)
-		throw new BootError("boot", "distro: the kernel has no initramfs to mount it (use the bundled kernel, unkernel.wasm, or pass initrd or cmdline)");
-	const distro = opts.distro === undefined ? undefined : await openDistro(opts.distro, platform.devices, devCtx, platform.distroSpec);
+	const devCtx = { log, onDiskError: (i: number, e: unknown) => { try { opts.onDiskError?.(i, e); } catch {} } };
 	const items = opts.disks ?? [];
-	let built: Awaited<ReturnType<typeof buildDisks>>;
-	try {
-		built = await buildDisks(items, platform.devices, devCtx);
-	} catch (e) {
-		if (distro?.owned) distro.disk.close();
-		throw e;
-	}
-	const { skipped } = built;
-	const owned = built.disks.filter((d) => !items.includes(d));
-	if (distro?.owned) owned.push(distro.disk);
-	const disks = distro ? [distro.disk, ...built.disks] : built.disks;
+	const built = await buildDisks(items, platform.devices, devCtx);
+	const { skipped, disks } = built;
+	const owned = disks.filter((d) => !items.includes(d));
 	const cmdline = opts.cmdline ?? (initrdBytes === undefined && bundled.initrd && bundled.cmdline ? bundled.cmdline
 		: disks.length && !initrd ? "console=hvc0 root=/dev/wda rw" : "console=hvc0 rdinit=/init");
 
@@ -1105,7 +994,6 @@ export async function createKernelOn(platform: Platform, opts: CreateKernelOptio
 	instance = new KernelInstance(kernel, module, cmdline, net, compileMs);
 	if (vsock) instance.attachVsock(vsock);
 	instance.skippedDisks = skipped;
-	instance.distro = distro?.disk.info;
 	instance.own(owned);
 	if (opts.consoleSize) kernel.setConsoleSize(opts.consoleSize.cols, opts.consoleSize.rows);
 	if (raw?.keep) kernel.vsock.keep = new Set(raw.keep);
@@ -1132,9 +1020,8 @@ export async function createKernelOn(platform: Platform, opts: CreateKernelOptio
 	if (opts.restore) kernel.gpu?.displayChanged(true);
 	instance.startMounts(rest);
 	instance.startCommands(commands);
-	instance.attachGl(startGl(glPrep, vsock, log));
-	instance.attachVk(startVk(vkPrep, vsock, log));
-	instance.attachVa(startVa(vaPrep, vsock, log, glPrep?.gpu));
+	instance.attachGl(startGl(glPrep, log));
+
 	if (signal) {
 		const onAbort = () => instance.stop({ code: 130, reason: "aborted" });
 		if (signal.aborted) onAbort();

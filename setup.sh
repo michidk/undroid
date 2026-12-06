@@ -1,26 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Pooya Parsa <pooya@pi0.io>
-# Set up unkernel from a fresh clone: check prerequisites, then build
-# the retained engine (kwemu, patched wasm-ld, the UP and SMP kernels + their
-# 32-bit-memory variants, the data disk template, the base initramfs and
-# the bundle unkernel.wasm with the patch to the SMP kernel, the Alpine
-# and Debian images with distros.json; guest Vulkan's translator where
-# cargo can target wasm32). Install SDK dependencies separately with bun install. Android bring-up
-# is under guest/android/; the upstream desktop/demo page is not included.
-#
-#   ./setup.sh           check, then build (idempotent; re-run to resume)
-#   ./setup.sh --check   only check prerequisites
-#
-# Environment: JOBS=n (parallelism), ZIG=/path/to/zig, KWEMU_JIT=0 (kwemu
-# without its JIT tier), KW_SMP=0 (no SMP kernel; see kernel/build.sh). Downloads go to
-# vendor/ (gitignored); nothing is installed outside the repository and
-# nothing runs as root. Missing system packages are reported, not installed.
+# Check tools, then build Android's kernel and bootstrap initramfs.
+# ./setup.sh --check checks prerequisites only. Downloads and outputs use vendor/.
 set -euo pipefail
 
 . "$(dirname "$0")/kernel/tools/env.sh"   # root, vendor, zig, real_bin, ...
 cd "$root"
-export PATH="$PATH:/usr/sbin:/sbin"   # e2fsprogs live in sbin on some distros
 
 missing=()
 note() { printf '  %-13s %s\n' "$1" "$2"; }
@@ -80,11 +66,7 @@ check() {
 	for t in cmake ninja gcc make flex bison bc m4 python3 git curl tar gzip bzip2 xz zstd sha256sum; do
 		tool "$t" && note "$t" ok
 	done
-	for t in mke2fs debugfs e2fsck; do
-		tool "$t" "e2fsprogs >= 1.43" && note "$t" ok
-	done
-	# patch applies erofs-utils' patches (guest/tools/erofs-utils.sh); perl runs
-	# in the kernel build.
+	# Kernel patch application and build scripts.
 	for t in patch perl; do
 		tool "$t" && note "$t" ok
 	done
@@ -100,28 +82,12 @@ check() {
 	else
 		note bun "not found (install Bun to run the SDK checks)"
 	fi
-	# Optional: guest Vulkan's SPIR-V translator (vk/build.sh naga) needs
-	# cargo with the wasm32-unknown-unknown target; without it the SDK has
-	# no guest Vulkan and the rest builds as usual.
-	if PATH="$PATH:$HOME/.cargo/bin" command -v cargo >/dev/null &&
-		[ -d "$(PATH="$PATH:$HOME/.cargo/bin" rustc --print sysroot 2>/dev/null)/lib/rustlib/wasm32-unknown-unknown" ]; then
-		note cargo "found, with wasm32-unknown-unknown (guest Vulkan's translator)"
-	else
-		note cargo "not found or no wasm32-unknown-unknown target (optional, for guest Vulkan: rustup target add wasm32-unknown-unknown)"
-	fi
 	# Optional: zig build test also runs the A64 test guests under
 	# qemu-aarch64 (QEMU_AARCH64=) and compares; without it, kwemu only.
 	if [ -n "${QEMU_AARCH64:-}" ] || [ -n "$(real_bin qemu-aarch64)" ]; then
 		note qemu-aarch64 "found (zig build test compares the A64 guests with it)"
 	else
 		note qemu-aarch64 "not found (optional, for zig build test's comparison: qemu-user)"
-	fi
-	# Optional: the browser tests (web/test/*.mjs) need Chromium.
-	if [ -n "${CHROME:-}" ] || [ -n "$(real_bin chromium)" ] ||
-		ls "$HOME"/.cache/ms-playwright/chromium*/chrome*-linux64/chrome* >/dev/null 2>&1; then
-		note chromium "found (browser tests can run)"
-	else
-		note chromium "not found (optional, for browser tests: npx playwright install chromium-headless-shell, or set CHROME=)"
 	fi
 
 	if [ ${#missing[@]} -gt 0 ]; then
@@ -146,13 +112,6 @@ echo
 echo "== kernel/build.sh all"
 "$root/kernel/build.sh" all
 echo
-echo "== vk/build.sh naga (guest Vulkan's SPIR-V translator; optional)"
-"$root/vk/build.sh" naga || echo "(skipped: no guest Vulkan in the SDK)"
-
-echo
-echo "Done in $(( (SECONDS - start) / 60 )) min $(( (SECONDS - start) % 60 )) s. Try:"
-echo "  node js/cli.ts                                                       # Alpine shell, Ctrl-] quits"
-echo "  node js/cli.ts --distro debian                                       # Debian (--distro none: the base shell)"
-echo '  node js/cli.ts --append "console=hvc0 rdinit=/usr/bin/kwtest"         # smoke test (kwtest as /init)'
-echo "  node js/cli.ts --data /tmp/kwdata.img                                # changes persist on a data disk"
-echo "  pnpm install && pnpm dev                                             # browser: http://localhost:8080/"
+echo "Android kernel and bootstrap built in $(( (SECONDS - start) / 60 )) min."
+echo "Next: bun run android:prepare && bun run android:check"
+echo "See README.md for Android image preparation and Pages packaging."

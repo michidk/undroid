@@ -1,120 +1,25 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Pooya Parsa <pooya@pi0.io>
-# Build the unkernel kernels (wasm64 vmlinux with emulated aarch64 user mode)
-# and their 32-bit-memory variants (the ones the page and the bundle use):
-# the UP kernel and the SMP kernel (CONFIG_SMP, one wasm instance per CPU on
-# a shared memory) from the same tree; the data disk template; the base
-# initramfs (guest/build.sh base) and the single-file bundle unkernel.wasm
-# (the UP kernel, the base initramfs, the data disk template and a patch
-# from the UP to the SMP kernel); and the distro images with their index
-# distros.json (guest/build.sh distro).
-# ./setup.sh at the repository root checks the prerequisites and runs `all`.
-#
-#   kernel/build.sh [toolchain|binaryen|kernel|smp|lower|datadisk|base|distro|stats|patches|all]  (default: all)
-#
-# `patches` exports the commits of the kernel tree ($KSRC, what it has
-# checked out) on $LINUX_BASE to kernel/patches/linux
-# (kernel/tools/export-patches.sh).
-#
-# `all` is idempotent: finished steps are skipped or rebuilt incrementally.
-# It builds both kernels (KW_SMP=0: the UP kernel only), the data disk
-# template, the base bundle and every distro image.
-#
-# `kernel` builds the UP kernel only (the quick loop for kernel work), `smp`
-# the SMP kernel only (vendor/build/kernel-smp, with kwemu built with atomics
-# in vendor/build/kwemu-smp); each refreshes the bundle (when the base
-# initramfs exists) and distros.json. The bundle carries the patch to the
-# SMP kernel when that kernel was built from the same tree as the UP one
-# (the kernels' banners, kernel/tools/bundle.mjs --smp), and otherwise
-# leaves it out with a warning (run `smp` after `kernel`).
-#
-# `stats` builds a profiling variant next to the normal outputs, which it
-# leaves alone: kwemu with -Dkwemu-stats (exit counters, the kw_debug_stats
-# export) in vendor/build/kwemu-stats, the UP kernel in
-# vendor/build/kernel-stats (the first run is a full kernel build) and the
-# bundle vendor/build/bundle/unkernel-stats.wasm (the base initramfs, no SMP
-# patch; run `base` first). Boot it with
-# `node js/cli.ts --kernel vendor/build/bundle/unkernel-stats.wasm --stats`.
-#
-# Kernels are reproducible: two builds of the same tree with the same
-# toolchain are byte for byte the same (so is the bundle's SMP patch). The
-# banner (linux_banner, `uname -v`) has fixed stamps instead of the user,
-# host, build count and time: (unkernel@unkernel), the build id as the build
-# "number" (#<12 hex digits>: a hash of the kernel tree with its uncommitted
-# changes, the kwemu sources, the wasm-ld patches and the zig version, so
-# every other build of the kernel module has another banner, which is what a
-# snapshot is matched against), and the date of the newest commit (author
-# date) on the kernel tree. KBUILD_BUILD_USER, _HOST, _VERSION and
-# _TIMESTAMP in the environment take precedence.
-#
-# Everything large lives under vendor/ (gitignored):
-#   vendor/src/llvm22               llvm-project llvmorg-22.1.8 (sparse: llvm, lld)
-#   vendor/build/lld22              wasm-ld with kernel/patches/llvm applied
-#   vendor/src/linux-wasm-kernel    Linux at $LINUX_BASE (kernel.org) + kernel/patches/linux
-#                                   (branch kw-arm64-user)
-#   vendor/build/kernel             UP kernel build output (vmlinux = the wasm64 module,
-#                                   vmlinux32.wasm = the same lowered to a 32-bit memory/table,
-#                                   the default for the browser page)
-#   vendor/build/kernel-smp         SMP kernel build output (kw_defconfig + kw_smp.config),
-#                                   and up.kwpatch, the UP->SMP patch the last bundle used
-#   vendor/build/kwemu-smp          kwemu built with atomics, for the SMP kernel
-#   vendor/toolchain/binaryen       Binaryen release (wasm-opt), fetched by `binaryen`
-#   vendor/build/disk/kwdata.kwsparse.gz  empty ext4 "kwdata" data disk template (`datadisk`)
-#   vendor/build/initramfs/         base.cpio (also holds /usr/bin/kwtest, abitest and kwbench;
-#                                   with KW_RELEASE=1 only base-test.cpio does; `base`)
-#   vendor/build/distro/            the distro images <name>.erofs, <name>.ext4, their ids
-#                                   <name>.id and the index distros.json (`distro`; guest/README.md)
-#   vendor/build/bundle/            unkernel.wasm (vmlinux32.wasm + base.cpio + cmdline + the data
-#                                   disk template + the SMP patch in custom sections; `base`): the
-#                                   default of the CLI (js/cli.ts) and the SDK, and copied to
-#                                   web/kernel/ for the page's dev server; unkernel-stats.wasm
-#                                   from `stats`
-#
-# Environment:
-#   KW_BUILD=dir   build output root instead of vendor/build (every output above but
-#                  the toolchain's vendor/build/lld22), e.g. with KSRC to build a branch
-#                  without touching the main outputs.
-#                  The CLI, the SDK build and the tests read vendor/build: give them
-#                  paths (--kernel, --distro, UNKERNEL_TEST_KERNEL, UNKERNEL_TEST_DISTRO_DIR)
-#   KW_BASE_OUT=dir  `base` (and the bundle refresh of `kernel`, `smp`, `lower`, `datadisk`)
-#                  reads and writes base.cpio, base-test.cpio and unkernel.wasm there
-#                  instead of vendor/build/initramfs and vendor/build/bundle, and does not
-#                  copy unkernel.wasm to web/kernel/ (a build beside the main outputs);
-#                  KW_DISTRO_OUT=dir does the same for `distro` (guest/README.md)
-#   KW_SMP=1|0     1: the bundle must carry the SMP patch (fail otherwise); 0: no SMP
-#                  kernel in `all` and no patch in the bundle. Default: `all` builds
-#                  both and requires it, every other step adds it when it matches
-#   KWEMU=path     wasm64 kwemu static library for the UP kernel (default:
-#                  zig-out/lib/libkwemu.a, rebuilt with `zig build` on every run;
-#                  set KWEMU=none for the stub)
-#   KWEMU_SMP=path the same for the SMP kernel, built with -Dkwemu-atomics=true
-#                  (default: vendor/build/kwemu-smp/lib/libkwemu.a, rebuilt on every run).
-#                  Libraries given here count as built from this checkout with the
-#                  default options (the build id hashes the sources, not the library)
-#   KWEMU_JIT=0    build those libraries without the JIT tier (-Dkwemu-jit=false; the
-#                  kernel then imports no unkernel.kw_host_jit_*; ignored with KWEMU=).
-#                  Default 1
-#   KWEMU_STATS=1  build the UP library with -Dkwemu-stats into vendor/build/kwemu-stats
-#                  (what `stats` sets; ignored with KWEMU=)
-#   KW_KERNEL_CONFIG=file  additional checked Kconfig fragment (e.g. Android)
-#   JOBS=n         parallelism (default: nproc)
-#   KSRC=dir       kernel source tree, e.g. a git worktree (default: vendor/src/linux-wasm-kernel)
-#   KOUT=dir       UP kernel build output (default: vendor/build/kernel)
-#   KOUT_SMP=dir   SMP kernel build output (default: vendor/build/kernel-smp)
-#   LINUX_REPO=url where a fresh kernel tree fetches $LINUX_BASE from (default: kernel.org)
-#   WASM_OPT=path  wasm-opt for the 32-bit lowering (default: vendor/toolchain/binaryen,
-#                  then PATH); `lower` redoes only that step on existing vmlinux files
+# Build the wasm kernel and bootstrap for Android.
+# Steps: toolchain, binaryen, kernel, smp, lower, base, stats, patches, all.
+# KW_KERNEL_CONFIG defaults to guest/android/kernel.config.
+# KW_BASE_OUT, KOUT, KOUT_SMP and KW_BUILD select output locations.
+# KW_SMP=0 omits SMP; KW_SMP=1 requires a matching SMP patch in the bundle.
+# KW_LLVM_DIR can select an installed LLVM library for the patched linker.
+# JOBS sets build parallelism; ZIG, KWEMU and KWEMU_SMP override tools.
+# KWEMU_JIT=0 disables JIT; KWEMU_STATS=1 enables emulator counters.
 set -euo pipefail
 
 . "$(dirname "$0")/tools/env.sh"   # root, vendor, build, zig, pins, real_bin, ...
 jobs="${JOBS:-$(nproc)}"
 what="${1:-all}"
+export KW_KERNEL_CONFIG="${KW_KERNEL_CONFIG:-$root/guest/android/kernel.config}"
 use_real_host_tools
 
 # Kernel base: Linux v7.3.4 from kernel.org, fetched by exact commit (shallow).
 # arch/wasm is based on Joel Severin's linux-wasm (joelseverin/linux, branch
-# wasm-7.0); see .agents/kernel.md.
+# wasm-7.0).
 LINUX_REPO="${LINUX_REPO:-https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git}"
 LINUX_BASE=7595a62d45ee1a2297eafa5f2ef5d0a45142d84d
 LLVM_REPO=https://github.com/llvm/llvm-project.git
@@ -126,9 +31,8 @@ BINARYEN_SHA256_aarch64=89c07ea56faf38d0fbecf36ca8ec0721756716185f265b568e133d42
 
 ksrc="${KSRC:-$vendor/src/linux-wasm-kernel}"
 kout="${KOUT:-$build/kernel}"
-# The base initramfs and its bundle (guest/lib/env.sh), the distro images.
+# Android bootstrap initramfs (guest/lib/env.sh).
 base_out="$(realpath -m "${KW_BASE_OUT:-$build/initramfs}")"
-distro_out="$(realpath -m "${KW_DISTRO_OUT:-$build/distro}")"
 kout_smp="${KOUT_SMP:-$build/kernel-smp}"
 toolchain="$vendor/toolchain/bin"
 
@@ -467,101 +371,32 @@ smp_bundle_args() {
 # A single-file kernel (the 32-bit-memory build) with the base initramfs
 # (uncompressed: the kernel unpacks it about 10 ms faster, for about 0.75
 # MiB more raw bundle; drop --no-gzip to gzip it), its command line, the
-# data disk template and the patch to the SMP kernel bundled in custom
+# patch to the SMP kernel bundled in custom
 # sections; the runtime boots it when given no initrd of its own.
 # $1: the bundle's file name (default unkernel.wasm; another name, the
-# stats bundle, gets no SMP patch and no web/kernel/ copy).
+# stats bundle gets no SMP patch).
 bundle_base() {
-	local name="${1:-unkernel.wasm}" out="$build/bundle" cpio="$base_out/base.cpio" web=1
+	local name="${1:-unkernel.wasm}" out="$build/bundle" cpio="$base_out/base.cpio"
 	if [ -n "${KW_BASE_OUT:-}" ]; then
-		out="$base_out" web=
+		out="$base_out"
 	fi
 	[ -f "$cpio" ] || { echo "bundle: no $cpio (run '$0 base')" >&2; return 1; }
 	[ -f "$kout/vmlinux32.wasm" ] || { echo "bundle: no $kout/vmlinux32.wasm (run '$0 lower')" >&2; return 1; }
 	mkdir -p "$out"
-	local dd=() smp=() args tpl="$build/disk/kwdata.kwsparse.gz"
-	if [ -f "$tpl" ]; then
-		dd=(--datadisk "$tpl")
-	else
-		echo "warning: no $tpl ('$0 datadisk' needs mke2fs); the bundle has no data disk template" >&2
-	fi
+	local smp=() args
 	if [ "$name" = unkernel.wasm ]; then
 		args="$(smp_bundle_args)" || return 1
 		[ -z "$args" ] || mapfile -t smp <<< "$args"
 	fi
 	node "$root/kernel/tools/bundle.mjs" "$kout/vmlinux32.wasm" "$cpio" -o "$out/$name" \
-		--cmdline "console=hvc0 rdinit=/init" --no-gzip "${dd[@]}" "${smp[@]}"
-	# The page's dev server runs web/kernel/'s copy (web/scripts/kernel.ts).
-	if [ -n "$web" ] && [ "$name" = unkernel.wasm ]; then
-		mkdir -p "$root/web/kernel"
-		cp "$out/$name" "$root/web/kernel/$name"
-	fi
+		--cmdline "console=hvc0 rdinit=/init" --no-gzip "${smp[@]}"
+
 }
 
-# The data disk template: an empty ext4 file system labelled kwdata (4 GiB,
-# 4 KiB blocks) as a gzipped kwsparse image (only its non-zero blocks). The
-# page copies it into IndexedDB on first use, the CLI's --data creates an
-# image file from it, and the guest mounts it at /data; a saved disk is never
-# replaced by a newer template.
-# The output is reproducible: fixed UUID, hash seed and timestamps, a pinned
-# mke2fs.conf (common ext4 host defaults, which kw_defconfig supports),
-# inode tables and journal zeroed now.
-# The orphan file is 32 KiB (8 blocks, ~8000 slots; the default for 4 GiB is
-# 1 MiB): the kernel reads it one block at a time at every mount, and on the
-# page each read was an IndexedDB round trip.
-DATADISK_UUID=6b776461-7461-4000-8000-000000000001
-DATADISK_HASH_SEED=6b776461-7461-4000-8000-000000000002
-DATADISK_EPOCH=1767225600   # 2026-01-01T00:00:00Z
-build_datadisk() {
-	local out="$build/disk" mke2fs e2fsck
-	mke2fs="$(PATH="$PATH:/usr/sbin:/sbin" command -v mke2fs || true)"
-	e2fsck="$(PATH="$PATH:/usr/sbin:/sbin" command -v e2fsck || true)"
-	if [ -z "$mke2fs" ]; then
-		echo "warning: no mke2fs (e2fsprogs); no data disk template" >&2
-		return 1
-	fi
-	mkdir -p "$out"
-	local img="$out/kwdata.ext4.tmp" conf="$out/kwdata-mke2fs.conf.tmp"
-	printf '%s\n' '[defaults]' \
-		'	base_features = sparse_super,large_file,filetype,resize_inode,dir_index,ext_attr' \
-		'	default_mntopts = acl,user_xattr' \
-		'	enable_periodic_fsck = 0' \
-		'	blocksize = 4096' \
-		'	inode_size = 256' \
-		'	inode_ratio = 16384' \
-		'[fs_types]' \
-		'	ext4 = {' \
-		'		features = has_journal,extent,huge_file,flex_bg,metadata_csum,metadata_csum_seed,64bit,dir_nlink,extra_isize,orphan_file' \
-		'	}' > "$conf"
-	rm -f "$img"
-	truncate -s 4G "$img"   # sparse; removed below
-	MKE2FS_CONFIG="$conf" E2FSPROGS_FAKE_TIME="$DATADISK_EPOCH" SOURCE_DATE_EPOCH="$DATADISK_EPOCH" \
-		"$mke2fs" -q -F -t ext4 -b 4096 -L kwdata -U "$DATADISK_UUID" -m 0 -J size=8 \
-		-E "hash_seed=$DATADISK_HASH_SEED,lazy_itable_init=0,lazy_journal_init=0,root_owner=0:0,orphan_file_size=32K" "$img"
-	if [ -n "$e2fsck" ]; then
-		E2FSPROGS_FAKE_TIME="$DATADISK_EPOCH" "$e2fsck" -fn "$img" >/dev/null 2>&1 || { "$e2fsck" -fn "$img"; rm -f "$img" "$conf"; exit 1; }
-	fi
-	node "$root/kernel/tools/kwsparse.mjs" encode "$img" -o "$out/kwdata.kwsparse.gz"
-	rm -f "$img" "$conf"
-}
-# After a kernel rebuild: keep the bundle (the default of the CLI, the SDK
-# and the page) in step when the base initramfs exists, and with it the
-# ABI and base id in distros.json when there are distro images.
+# Refresh the bundle after changing either kernel when a bootstrap exists.
 refresh_bundle() {
 	[ -f "$base_out/base.cpio" ] && [ -f "$kout/vmlinux32.wasm" ] || return 0
 	bundle_base
-	refresh_index
-}
-
-# distros.json (guest/build.sh index), when there are distro images and the
-# bundle and the images are both the main outputs or both elsewhere
-# (KW_BASE_OUT and KW_DISTRO_OUT), so a build beside the main outputs does
-# not rewrite the main index.
-refresh_index() {
-	[ -z "${KW_BASE_OUT:-}" ] && [ -z "${KW_DISTRO_OUT:-}" ] ||
-		{ [ -n "${KW_BASE_OUT:-}" ] && [ -n "${KW_DISTRO_OUT:-}" ]; } || return 0
-	compgen -G "$distro_out/*.id" >/dev/null || return 0
-	"$root/guest/build.sh" index || echo "warning: distros.json in $distro_out not updated" >&2
 }
 
 case "$what" in
@@ -575,9 +410,7 @@ lower)
 	if [ -f "$kout_smp/vmlinux" ]; then lower_kernel "$kout_smp"; fi
 	refresh_bundle
 	;;
-datadisk) build_datadisk; refresh_bundle ;;
-base) "$root/guest/build.sh" base; bundle_base; refresh_index ;;
-distro) shift; "$root/guest/build.sh" distro "$@" ;;   # <name>.{erofs,ext4,id}, distros.json
+base) "$root/guest/build.sh" base; bundle_base ;;
 stats)
 	KWEMU_STATS=1
 	kout="${KOUT:-$build/kernel-stats}"
@@ -590,10 +423,8 @@ all)
 		build_kernel smp
 		KW_SMP=1   # so the bundle must carry the patch
 	fi
-	build_datadisk || true   # without mke2fs: a bundle without the data disk
 	"$root/guest/build.sh" base
 	bundle_base
-	"$root/guest/build.sh" distro   # every distro, then distros.json
 	;;
-*) echo "usage: $0 [toolchain|binaryen|kernel|smp|lower|datadisk|base|distro|stats|patches|all]" >&2; exit 2 ;;
+*) echo "usage: $0 [toolchain|binaryen|kernel|smp|lower|base|stats|patches|all]" >&2; exit 2 ;;
 esac

@@ -29,7 +29,7 @@ int kw_virgl_init(int webgl_context);
 // pipe, where the client falls back to protocol version 0 (transfer data in
 // the stream; one client at a time). KW_VIRGL_INLINE: protocol version 3
 // with no fds, transfer data inline (TRANSFER_PUT2 followed by its data,
-// TRANSFER_GET2 answered with it), as gl/bridge/vtest-bridge.c speaks it.
+// TRANSFER_GET2 answered with it), as the inline decoder expects.
 #define KW_VIRGL_INLINE 1
 // Another flag: every waiting busy wait of the client parks until the fences
 // submitted before it have retired (vtest's own answer, slower), in place of

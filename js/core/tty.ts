@@ -178,7 +178,7 @@ export interface SpawnOptions {
 	cwd?: string;
 	/**
 	 * The guest user to run as: a name, or a uid. Default the guest's default
-	 * user: `user` (uid 1000) on the distro images, root on the base shell.
+	 * user: root in the Android bootstrap environment.
 	 * "root" or 0 for root. The program gets that user's groups, HOME, USER,
 	 * LOGNAME, SHELL and PATH. A user the guest does not have is a PtyError
 	 * EREMOTE ("no user NAME"), and so is a user other than root on a guest

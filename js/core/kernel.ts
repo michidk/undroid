@@ -287,20 +287,17 @@ function moduleIsSharedMemory(module: WebAssembly.Module): boolean {
 }
 
 /**
- * The root file system, command line and data disk template bundled into
+ * The Android bootstrap and command line bundled into
  * the module by kernel/tools/bundle.mjs (custom sections "unkernel.initrd",
- * "unkernel.cmdline" and "unkernel.datadisk"), or undefined for each that
- * is absent. datadisk is a gzipped kwsparse image (kwsparse.ts).
+ * "unkernel.cmdline"), or undefined for each that is absent.
  */
-export function bundledBoot(module: WebAssembly.Module): { initrd?: Uint8Array; cmdline?: string; datadisk?: Uint8Array } {
+export function bundledBoot(module: WebAssembly.Module): { initrd?: Uint8Array; cmdline?: string } {
 	const sec = (name: string) => WebAssembly.Module.customSections(module, name)[0];
 	const initrd = sec("unkernel.initrd");
 	const cmdline = sec("unkernel.cmdline");
-	const datadisk = sec("unkernel.datadisk");
 	return {
 		initrd: initrd ? new Uint8Array(initrd) : undefined,
 		cmdline: cmdline ? textDecoder.decode(cmdline) : undefined,
-		datadisk: datadisk ? new Uint8Array(datadisk) : undefined,
 	};
 }
 

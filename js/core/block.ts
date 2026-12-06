@@ -23,12 +23,10 @@
 //     flush, plus the set of block numbers that have a record in the store.
 //   * HttpBase: read-only base fetched lazily with HTTP Range requests, in
 //     chunks, with an in-memory chunk cache; the start of the image can be
-//     fetched ahead in one streaming request (a distro image's header says
-//     how much, see distro.ts).
+//     fetched ahead in one streaming request (callers choose how much).
 //   * ZeroBase / SparseBase: an all-zero base (the data disk), or one made
 //     of a few non-zero blocks (a kwsparse image, see kwsparse.ts).
-//   * BaseDisk: a base read directly, read-only (a distro image over HTTP;
-//     distro.ts).
+//   * BaseDisk: a base read directly, read-only (an Android image over HTTP).
 //
 // Memory is never grown (initial == maximum), so views of it stay valid
 // across the asynchronous part of a request.
@@ -492,12 +490,6 @@ export class CowDisk implements BlockDevice {
 	saveDisabled = false;
 	flushes: FlushTracker = new FlushTracker();
 	stats: CowDiskStats = { storeReads: 0, storeBlocksRead: 0, aheadBlocks: 0, aheadHits: 0, saves: 0, blocksSaved: 0, blocksDeleted: 0, rmw: 0, saveErrors: 0 };
-	/** Set by openDataDisk: why this disk is not the persistent one (another tab, a format mismatch). */
-	notice?: string;
-	/** Set by openDataDisk: the store was created from the template in this session. */
-	seeded = false;
-	/** Set by openDataDisk: the store's identity. */
-	identity?: string;
 	/** Write generation (snapshotState): bumped by the first write after open() and after each snapshotSeal(). */
 	gen = 0;
 	/** The generation the store has (StoreIndex.gen, then each committed save). */
@@ -534,7 +526,7 @@ export class CowDisk implements BlockDevice {
 		return this;
 	}
 
-	/** Take what the store's open() found (openDataDisk opens the store itself). */
+	/** Take what the store's open() found. */
 	adoptStore(st: StoreIndex, identity: string): void {
 		this.stored = st.keys;
 		this.gen = this.storedGen = st.gen ?? 0;
@@ -983,41 +975,11 @@ export class CowDisk implements BlockDevice {
 // ---------------------------------------------------------------------------
 // Read-only base fetched lazily with HTTP Range requests.
 
-/** The distro header in the first bytes of an image (format: distro.ts). */
-export interface DistroHeader {
-	/** The image's size when it was built (a header of another size is ignored). */
-	size: number;
-	/** Bytes from the start of the image that a boot reads (= size: the whole image; 0: no hint). */
-	prefetch: number;
-	/** The end of what to fetch in the background once the boot is done, [prefetch, background): the warm set (0: none). */
-	background: number;
-	/** The distro's name (/usr/lib/kw-distro) and image id (/usr/lib/kw-image). */
-	distro: string;
-	image: string;
-}
-
-const HEADER_MAGIC = "KWDISTRO";
-
 /** The total size in a 206 response's Content-Range. */
 const totalOf = (r: Response): number | undefined => {
 	const m = /\/(\d+)\s*$/.exec(r.headers.get("content-range") ?? "");
 	return m ? Number(m[1]) : undefined;
 };
-
-/** The distro header at offset 0 of an image, or null (none, another version, or another size than `size`). */
-export function readDistroHeader(head: Uint8Array, size?: number): DistroHeader | null {
-	if (head.length < 128) return null;
-	for (let i = 0; i < 8; i++) if (head[i] !== HEADER_MAGIC.charCodeAt(i)) return null;
-	const dv = new DataView(head.buffer, head.byteOffset, 128);
-	const hlen = dv.getUint32(12, true);
-	if (dv.getUint32(8, true) !== 1 || hlen < 128) return null;
-	const n = Number(dv.getBigUint64(16, true)), prefetch = Math.min(Number(dv.getBigUint64(24, true)), n);
-	if (size !== undefined && n !== size) return null;
-	// A longer header (136) adds `background` at 128; one that names no more than the prefetch means none.
-	const bg = hlen >= 136 && head.length >= 136 ? Math.min(Number(new DataView(head.buffer, head.byteOffset, 136).getBigUint64(128, true)), n) : 0;
-	const str = (b: Uint8Array) => new TextDecoder().decode(b.subarray(0, b.indexOf(0) < 0 ? b.length : b.indexOf(0)));
-	return { size: n, prefetch, background: bg > prefetch ? bg : 0, distro: str(head.subarray(32, 64)), image: str(head.subarray(64, 128)) };
-}
 
 export interface HttpBaseOptions {
 	/** Fetch granularity (power of two), default 256 KiB. */
@@ -1046,8 +1008,7 @@ export interface HttpBaseOptions {
 	 * request (the image's size: one plain GET of the whole image, which
 	 * HTTP caches keep). Reads inside it wait for its bytes instead of
 	 * making their own requests; reads after it are lazy ranges, and so is
-	 * everything if it fails. Default: what the image's distro header says
-	 * (distro.ts), else nothing; false: nothing.
+	 * everything if it fails. Default: nothing; false: nothing.
 	 */
 	prefetch?: number | false;
 	/**
@@ -1059,7 +1020,7 @@ export interface HttpBaseOptions {
 	 * in sequential streamed pieces of `maxRequest` bytes, one at a time, so
 	 * a read waits at most for its own bytes of the piece in flight and
 	 * fetches chunks of a later piece itself. Not with the browser's Save-Data
-	 * set. Default: what the image's distro header says, unless `prefetch`
+	 * set. Disabled by default; `prefetch`
 	 * is false; false: nothing.
 	 */
 	background?: number | false;
@@ -1105,13 +1066,11 @@ export class HttpBase implements DiskBase {
 	};
 	/** strict: the ETag or Last-Modified open() saw ("" if none), which every range must carry. */
 	validator: string | null = null;
-	/** The distro header of the image, if it has one. */
-	header: DistroHeader | null = null;
 	log: (msg: string) => void = (m) => console.warn(m);
 
 	/**
 	 * Open the image: one Range request for its first chunk, which tells the
-	 * size, the validator and the distro header (and is kept). Then the
+	 * size and validator, and is kept. Then the
 	 * prefetch, if any, starts (see HttpBaseOptions.prefetch), and the
 	 * background tier waits for its turn (HttpBaseOptions.background).
 	 */
@@ -1148,11 +1107,10 @@ export class HttpBase implements DiskBase {
 			}
 			b.chunks.set(0, c0);
 		}
-		b.header = readDistroHeader(head, b.size);
-		const n = prefetch === false ? 0 : Math.min(b.size, Math.max(0, prefetch ?? b.header?.prefetch ?? 0));
+		const n = prefetch === false ? 0 : Math.min(b.size, Math.max(0, prefetch ?? 0));
 		const boot = n > 0 ? b.#prefetch(n, validator) : Promise.resolve();
 		const bg = background === false || (prefetch === false && background === undefined) ? 0
-			: Math.min(b.size, Math.max(0, background ?? b.header?.background ?? 0));
+			: Math.min(b.size, Math.max(0, background ?? 0));
 		if (bg > n) void b.#background(n, bg, validator, boot);
 		return b;
 	}
@@ -1480,7 +1438,7 @@ export class HttpBase implements DiskBase {
 }
 
 // ---------------------------------------------------------------------------
-// A read-only disk straight from a base (no overlay): a distro image.
+// A read-only disk straight from a base (no overlay): an Android system image.
 
 /**
  * A read-only BlockDevice that reads a DiskBase (e.g. an HttpBase) with no

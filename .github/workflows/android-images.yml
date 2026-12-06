@@ -16,7 +16,7 @@ jobs:
         id: packed
         with:
           path: vendor/android/web
-          key: android-packed-v1-${{ runner.os }}-${{ hashFiles('guest/android/images.json', 'guest/android/prepare-system.py', 'guest/android/pack-system.sh', 'guest/tools/erofs-utils*', 'guest/tools/erofs-utils-patches/**', 'guest/tools/pins.sh', '.github/workflows/android-images.yml') }}
+          key: android-packed-v1-${{ runner.os }}-${{ hashFiles('guest/android/images.json', 'guest/android/prepare-system.py', 'guest/android/pack-system.sh', 'guest/tools/erofs-utils*', 'guest/tools/pins.sh', '.github/workflows/android-images.yml') }}
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
         if: steps.packed.outputs.cache-hit != 'true'
         with:
@@ -26,14 +26,14 @@ jobs:
         id: erofs
         with:
           path: vendor/toolchain/erofs-utils
-          key: android-erofs-${{ hashFiles('guest/tools/erofs-utils.sh', 'guest/tools/erofs-utils-patches/**', 'guest/tools/pins.sh') }}
+          key: android-erofs-${{ hashFiles('guest/tools/erofs-utils.sh', 'guest/tools/pins.sh') }}
       - run: bash guest/tools/erofs-utils.sh
         if: steps.packed.outputs.cache-hit != 'true'
       - uses: actions/cache/save@v4
         if: steps.packed.outputs.cache-hit != 'true' && steps.erofs.outputs.cache-hit != 'true'
         with:
           path: vendor/toolchain/erofs-utils
-          key: android-erofs-${{ hashFiles('guest/tools/erofs-utils.sh', 'guest/tools/erofs-utils-patches/**', 'guest/tools/pins.sh') }}
+          key: android-erofs-${{ hashFiles('guest/tools/erofs-utils.sh', 'guest/tools/pins.sh') }}
       - uses: actions/cache/restore@v4
         if: steps.packed.outputs.cache-hit != 'true'
         id: images

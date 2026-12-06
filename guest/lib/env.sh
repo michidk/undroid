@@ -7,7 +7,7 @@
 #   base_out    the base initramfs's outputs (base.cpio, base-test.cpio and
 #               their staging trees): $KW_BASE_OUT if set, else
 #               $build/initramfs
-#   base_bundle the distroless bundle the base build ends in (kernel/build.sh
+#   base_bundle the Android bootstrap bundle the base build ends in (kernel/build.sh
 #               base): $KW_BASE_OUT/unkernel.wasm if set, else
 #               $build/bundle/unkernel.wasm
 #   cc_guest    zig cc for the guest programs: static aarch64 musl for the

@@ -30,7 +30,7 @@
   --radius-lg: 0.75rem;
   --radius-xl: 1rem;
 }
-:root{--background:#f8faf8;--foreground:#21362a;--card:#fff;--primary:#2d6544;color-scheme:light;font-synthesis:none}
+:root{scrollbar-gutter:stable;--background:#f8faf8;--foreground:#21362a;--card:#fff;--primary:#2d6544;color-scheme:light;font-synthesis:none}
 @layer base {
   * { @apply border-border; }
   body { @apply bg-background font-sans text-foreground antialiased; margin:0; }
@@ -112,7 +112,7 @@ footer>a{display:flex;align-items:center;gap:4px}
 .setup-layout .session-heading{padding-bottom:18px}
 .setup-layout .session-heading h2{font-size:22px}
 .setup-layout .session-heading>p{margin-bottom:14px}
-.welcome{grid-column:1;grid-row:1;display:grid;grid-template-columns:minmax(0,1fr) 220px;align-items:center;gap:28px;padding:24px 0 48px}
+.welcome{grid-column:1;grid-row:1;align-self:start;display:grid;grid-template-columns:minmax(0,1fr) 220px;align-items:center;gap:28px;padding:24px 0 48px}
 .welcome h1{font-size:clamp(38px,4.1vw,58px);letter-spacing:-.04em;line-height:1.13;font-weight:700;margin:0 0 24px;text-wrap:balance}
 .welcome h1>span{color:var(--primary)}
 .welcome-description{font-size:17px;line-height:1.7;max-width:34ch;margin:0 0 22px}

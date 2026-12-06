@@ -14,7 +14,6 @@
 // web/worker.ts).
 
 import { isDiskSpec, isNetSpec, type DiskSpec, type DiskState, type NetSpec, type SkippedDisk } from "./devices.ts";
-import { distroSpecOf, readOnlySpec, type DistroInfo } from "./distro.ts";
 import type { DisplayFrame, DisplayMode, DisplayOption, DisplaySize } from "./display.ts";
 import type { Evdev, InputState } from "./input.ts";
 import type { SoundOption, SoundState } from "./sound.ts";
@@ -25,8 +24,6 @@ import { fetchOver } from "./http.ts";
 import { CommandTable, type HostCommand, type parseCommands } from "./commands.ts";
 import { MountTable, type FsSource, type Mount, type MountOptions, type parseMounts } from "./mounts.ts";
 import type { GlHost } from "./gl.ts";
-import type { VkHost } from "./vk.ts";
-import type { VaHost } from "./va.ts";
 import type { GpuRenderer } from "./gl-gpu.ts";
 import { FrameClient, RemoteEvdev, SoundBridge } from "./worker-devices.ts";
 import { SharedOwner, newSharedControl, sharedMemoryAvailable, type KernelTransport } from "./worker-shared.ts";
@@ -43,7 +40,7 @@ import type { FromWorker, ToWorker, WorkerBootSpec, WorkerEndpoint, WorkerExit, 
 
 /** How long stop() waits for the worker to confirm (it first lets saves in flight commit, up to 10 s) before it ends the worker anyway. */
 const STOP_GRACE_MS = 12000;
-const SPEC_HINT = 'pass a spec instead: { kind: "file", path } on Node, { kind: "data", template: "bundled" } or { kind: "http", url } in browsers';
+const SPEC_HINT = 'pass a spec instead: { kind: "file", path } on Node, { kind: "http", url } in browsers';
 const NET_HINT = 'pass a spec instead: { kind: "net", backend: { kind: "direct" } } on Node, or { kind: "net", backend: { kind: "wisp", servers } }';
 const STATS_INTERVAL_MS = 500;
 
@@ -54,24 +51,15 @@ export function checkWorkerOptions(platform: Platform, opts: CreateKernelOptions
 	const objects = (opts.disks ?? []).map((d, i) => (isDiskSpec(d) ? -1 : i)).filter((i) => i >= 0);
 	if (objects.length)
 		throw new BootError("support", `createKernel({ worker: true }): disks[${objects.join("], disks[")}] ${objects.length > 1 ? "are BlockDevice objects, which" : "is a BlockDevice object, which"} cannot cross to the worker; ${SPEC_HINT}`);
-	const d = opts.distro;
-	if (d !== undefined && typeof d !== "string" && !(d instanceof URL) && !isDiskSpec(d))
-		throw new BootError("support", `createKernel({ worker: true }): distro is a BlockDevice object, which cannot cross to the worker; pass its path or URL, or a spec ({ kind: "file", path } on Node, { kind: "http", url })`);
 	if (opts.net && !isNetSpec(opts.net))
 		throw new BootError("support", `createKernel({ worker: true }): net is a NetDevice or NetBackend object, which cannot cross to the worker; ${NET_HINT}`);
 	if (typeof opts.vsock === "object" && opts.vsock.raw)
 		throw new BootError("support", "createKernel({ worker: true }): vsock.raw (the guest's packets in a callback) is inline only; use vm.vsock, which works in worker mode");
 }
 
-/** Disk specs as they cross: template bytes copied into buffers to transfer, relative URLs made absolute. */
-function toWorkerDisks(specs: DiskSpec[], platform: Platform): [DiskSpec[], ArrayBuffer[]] {
-	const transfer: ArrayBuffer[] = [];
-	const out = specs.map((s): DiskSpec => {
-		if (s.kind === "data" && s.template instanceof Uint8Array) {
-			const copy = s.template.slice();
-			transfer.push(copy.buffer);
-			return { ...s, template: copy };
-		}
+/** Resolve disk URLs before sending their specs to the worker. */
+function toWorkerDisks(specs: DiskSpec[], platform: Platform): DiskSpec[] {
+	return specs.map((s): DiskSpec => {
 		if (s.kind === "http" && !hasScheme(s.url)) {
 			const url = platform.absoluteUrl?.(s.url);
 			if (!url) throw new BootError("download", `cannot resolve the relative disk URL ${s.url} for the worker`);
@@ -79,7 +67,6 @@ function toWorkerDisks(specs: DiskSpec[], platform: Platform): [DiskSpec[], Arra
 		}
 		return { ...s };
 	});
-	return [out, transfer];
 }
 
 /**
@@ -174,8 +161,6 @@ export interface WorkerKernelOptions {
 export class WorkerKernel implements KernelHandle {
 	/** The command line it booted with. */
 	cmdline = "";
-	/** The distro image (the `distro` option) as the worker read it, or undefined. */
-	distro: DistroInfo | undefined = undefined;
 	/** Memory actually allocated, in MiB. */
 	memoryMiB = 0;
 	memory64 = false;
@@ -223,8 +208,7 @@ export class WorkerKernel implements KernelHandle {
 	#mounts: MountTable;
 	#commands: CommandTable;
 	#gl: GlHost | undefined;
-	#vk: VkHost | undefined;
-	#va: VaHost | undefined;
+
 	#gpu: GpuRenderer | undefined;
 	#shm: ShmClient | undefined;
 	#shmCalls = new Map<number, { resolve: (v: ShmCallResult) => void; reject: (e: Error) => void }>();
@@ -370,7 +354,6 @@ export class WorkerKernel implements KernelHandle {
 			break;
 		case "started":
 			this.cmdline = m.cmdline;
-			this.distro = m.distro;
 			this.memoryMiB = m.memoryMiB;
 			this.memory64 = m.memory64;
 			this.#setStats(m.stats);
@@ -552,8 +535,7 @@ export class WorkerKernel implements KernelHandle {
 		this.#shmInPlace?.close();
 		this.#shmLocal = undefined;
 		this.#gl?.shutdown();
-		this.#vk?.shutdown();
-		this.#va?.shutdown();
+
 		this.#commands.shutdown();
 		this.#mounts.shutdown();
 		this.#vsock?.shutdown();
@@ -814,28 +796,6 @@ export class WorkerKernel implements KernelHandle {
 		return this.#gl;
 	}
 
-	/** @internal createKernel's `vk`, once the kernel runs: served on this thread, as vsock is. */
-	attachVk(vk: VkHost | undefined): void {
-		this.#vk = vk;
-		if (vk && this.#result) vk.shutdown();
-	}
-
-	/** With the vk option: the Vulkan renderer's host side (vk.ts), on this thread as inline. */
-	get vk(): VkHost | undefined {
-		return this.#vk;
-	}
-
-	/** @internal createKernel's `va`, once the kernel runs: served on this thread, as vsock is. */
-	attachVa(va: VaHost | undefined): void {
-		this.#va = va;
-		if (va && this.#result) va.shutdown();
-	}
-
-	/** With the va option: the VA-API decoder's host side (va.ts), on this thread as inline. */
-	get va(): VaHost | undefined {
-		return this.#va;
-	}
-
 	/**
 	 * With the shm option: open(), create() and openId() as inline. Each call
 	 * is a round trip to the worker, which runs it when the kernel next
@@ -1065,14 +1025,10 @@ export async function createKernelInWorker(platform: Platform, opts: CreateKerne
 			: await toWorkerSource(opts.initrd, platform, "initrd", progress, signal);
 		if (initrd instanceof WebAssembly.Module) throw new BootError("download", "initrd: a WebAssembly.Module is not an initramfs");
 		if (signal?.aborted) throw new BootError("download", "aborted", { cause: signal.reason });
-		const [disks, diskTransfer] = toWorkerDisks((opts.disks ?? []) as DiskSpec[], platform);
-		// The distro as a spec, made here (a relative URL against this page) and read-only.
-		const distro = opts.distro === undefined ? undefined
-			: toWorkerDisks([typeof opts.distro === "string" || opts.distro instanceof URL
-				? distroSpecOf(opts.distro, platform.distroSpec) : readOnlySpec(opts.distro as DiskSpec)], platform)[0][0];
+		const disks = toWorkerDisks((opts.disks ?? []) as DiskSpec[], platform);
 		const [restore, restoreTransfer] = toWorkerRestore(opts.restore, !!opts.transferRestore);
 		spec = {
-			kernel, initrd, disks, distro, net: opts.net as NetSpec | undefined,
+			kernel, initrd, disks, net: opts.net as NetSpec | undefined,
 			cmdline: opts.cmdline,
 			memoryMiB: opts.memoryMiB ?? platform.defaultMemoryMiB?.() ?? 2048,
 			memoryFallbackMiB: opts.memoryFallbackMiB ?? platform.defaultMemoryFallbackMiB,
@@ -1093,7 +1049,7 @@ export async function createKernelInWorker(platform: Platform, opts: CreateKerne
 			vsockKeep,
 			profile: opts.profile === true ? {} : opts.profile || undefined,
 		};
-		transfer = [...kernelTransfer, ...initrdTransfer, ...diskTransfer, ...restoreTransfer];
+		transfer = [...kernelTransfer, ...initrdTransfer, ...restoreTransfer];
 	} catch (e) {
 		vm.abandon((e as Error)?.message ?? String(e));
 		throw e;

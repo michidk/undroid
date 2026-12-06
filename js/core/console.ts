@@ -103,7 +103,7 @@ export class ConsoleRouter {
 		}
 		if (this.userspace) { this.#userTail = ""; return; }
 		if (this.#userTail.length > 8192) this.#userTail = this.#userTail.slice(-1024);
-		// A prompt: "# ", "$ ", "% ", "> ", or the distro images' "⇒ " (kw-prompt.sh).
+		// A prompt: "# ", "$ ", "% ", "> ", or "⇒ ".
 		if (/[#$%>⇒] ?$/.test(this.#userTail.replace(ANSI, ""))) this.#markUserspace("shell prompt");
 	}
 

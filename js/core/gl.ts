@@ -1,118 +1,35 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Pooya Parsa <pooya@pi0.io>
-// Guest GL: createKernel({ gl: true }). The guest's Mesa (virgl driver over
-// vtest, GALLIUM_DRIVER=virpipe) renders through virglrenderer compiled to
-// wasm (gl/wasm) on one WebGL2 context of this thread, by readback: no
-// window system. The pieces (.agents/gl.md):
-//
-//   guest: GL program -> Mesa virpipe -> /tmp/.virgl_test
-//          -> kwbox vtest (the forwarder, in the base's kw layer)
-//          -> AF_VSOCK, host CID 2, port GL_PORT (1019)
-//   host:  this thread's VsockHost -> StreamHost (gl-stream.ts) -> renderer
-//          (Module.virgl.Renderer of virgl.mjs, gl/wasm/post.js) -> WebGL2
-//
-// GlHost serves vsock port 1019 and starts the guest's forwarder through
-// kwtty as root (`kwbox vtest bridge --link vsock:2:1019 --daemon`, which
-// exits at once when one already runs, as after a restore) right after the
-// boot. The renderer (GlLoader: the module, fetched only with `gl`, and a
-// WebGL2 context on an OffscreenCanvas, 1x1: every frame goes to the
-// renderer's own framebuffers and back by readback) is loaded on the
-// guest's first GL use: the first vtest client (an OPEN on the forwarder's
-// link; LazyVtestRenderer holds its bytes meanwhile) or virtio-gpu's first
-// GET_CAPSET or 3D command (gl-gpu.ts). So a guest that never runs a GL
-// program costs nothing but the forwarder. `gl.eager` loads it before the
-// kernel boots instead, and a failure then rejects `ready` up front. The
-// forwarder reconnects every second while the link is down, so a restored
-// guest finds the new host by itself. Renderer state (the clients' GL
-// contexts) is not in a snapshot: a restore resets the link, which ends the
-// guest's GL clients. Nor does it survive the browser dropping the WebGL2
-// context: the GL clients running then end (vtest) or fail (virtio-gpu),
-// and the guest's next GL use gets a new renderer (GlLoader.get()).
-//
-// Both modes: vsock is served on the thread that owns the VM (worker mode
-// too), so GL runs there, which must have OffscreenCanvas and WebGL2 (a
-// page's main thread or a worker of the caller's). Where it has not (Node),
-// `gl: true` is ignored with a log line, unless `renderer` gives one.
-//
-// With `gpu` too (createKernel({ gl, gpu })), the same module and WebGL2
-// context also serve the guest's virtio-gpu device in 3D (gl-gpu.ts): one
-// renderer for both paths. The device offers virgl and its capsets'
-// sizes when the driver probes, which needs no renderer (VIRGL_CAPSETS);
-// before boot only a WebGL2 context is tried and dropped (probeWebGl2(): a
-// few ms), so that a browser without one gets the 2D device rather than a
-// 3D one that fails at first use. `gpu` without `gl`, or where there is no
-// WebGL2, is the 2D device. GlHost.gpu is that side: the scanout's frames
-// (drawFrame()) and resources' textures.
+// Android virtio-gpu rendering through virglrenderer on WebGL2.
 
-import { PtyError } from "./tty.ts";
-import { StreamHost, type StreamHostStats, type VirglTotals, type VtestRenderer } from "./gl-stream.ts";
 import { GpuRenderer, type GpuRendererCore, type GpuRendererStats, type VirglGpuApi } from "./gl-gpu.ts";
-import { guestRun, KWBOX, noKwbox } from "./mounts.ts";
-import type { Vsock, VsockConnection, VsockListener } from "./vsock.ts";
-
-/** The vsock port the host's renderer listens on (the guest's forwarder connects to CID 2 there). */
-export const GL_PORT = 1019;
-/** The guest's forwarder (gl/bridge/vtest-bridge.c, stream link only) as a command: a tool of the base's kwbox. */
-export const GL_FORWARDER: readonly string[] = [KWBOX, "vtest"];
-
-const FORWARDER_TIMEOUT_MS = 120000;
-const LINK_TIMEOUT_MS = 30000;
 
 export interface GlOptions {
 	/**
 	 * The wasm renderer: the emscripten module virgl.mjs (with virgl.wasm
 	 * next to it). Default: the one next to the SDK's web entry
-	 * (dist/virgl.mjs, export `unkernel/virgl.mjs`).
+	 * (dist/virgl.mjs, export `undroid/virgl.mjs`).
 	 */
 	module?: string | URL;
-	/**
-	 * A vtest renderer of your own (gl/bridge/README.md, The renderer in the
-	 * page) in place of the wasm module, initialized here; works on any
-	 * platform.
-	 */
-	renderer?: VtestRenderer;
-	/**
-	 * Start the guest's forwarder (GL_FORWARDER) through kwtty once the
-	 * renderer is up. Default true; false: start it yourself (`kwbox
-	 * vtest bridge --link vsock:2:1019 --daemon`).
-	 */
-	forwarder?: boolean;
 	/**
 	 * Load the renderer (fetch and compile the module, make its WebGL2
 	 * context) before the kernel boots, as the guest's first GL use would,
 	 * so that a failure shows up front (`ready` rejects). Default false: on
-	 * the guest's first GL use (a vtest client, or virtio-gpu's first capset
-	 * or 3D command), which then waits for it; `status` and `load()` tell
+	 * the guest's first virtio-gpu capset or 3D command, which then waits for it; `status` and `load()` tell
 	 * and start it.
 	 */
 	eager?: boolean;
-	/**
-	 * The wasm renderer answers every waiting busy wait as vtest does: once
-	 * the fences submitted before it have retired, which WebGL tells only
-	 * between tasks. Default false: it answers at once where that cannot
-	 * make the guest read data before it is valid (gl/wasm/kw_virgl.c,
-	 * busy_wait), which saves most of that wait in each frame. With
-	 * `gpu`, likewise for virtio-gpu's fences: each fenced command is
-	 * answered once its GPU work is done (QEMU's answer), instead of at once
-	 * or, after a presented frame, once that frame is done (gl-gpu.ts,
-	 * GpuRenderer). For comparison.
-	 */
+	/** Wait for all submitted GPU work at every fenced command. Default false. */
 	strictWaits?: boolean;
 }
 
 /** createKernel's `gl`: true, or options. */
 export type GlOption = boolean | GlOptions;
 
-/**
- * KernelHandle.gl.stats: bridges and clients, the renderer's counters
- * (`renderer`, VirglTotals, once it is loaded; virtio-gpu's commands count
- * there too) and, with `gpu`, the virtio-gpu side's (`gpu`).
- */
-export interface GlStats extends StreamHostStats {
+/** Counters for the Android virtio-gpu renderer. */
+export interface GlStats {
 	gpu?: GpuRendererStats;
 }
-
-export type { VirglTotals };
 
 /** Where the renderer is (KernelHandle.gl.status). */
 export interface GlRendererStatus {
@@ -142,147 +59,42 @@ export interface GlRendererStatus {
 	webgl: string | null;
 }
 
-/** The host side of guest GL (KernelHandle.gl). */
+/** WebGL renderer lifecycle and counters for the Android VM. */
 export class GlHost {
-	/**
-	 * Resolves with the renderer's description once guest GL programs can
-	 * run: the host listens and (unless `forwarder: false`) the guest's
-	 * forwarder is linked and has made its vtest socket. With the default
-	 * lazy loading the renderer itself is not loaded then (`status`,
-	 * `loaded`); with `eager` it is, and its description is in the string.
-	 * Rejects if that cannot happen (also logged).
-	 */
 	readonly ready: Promise<string>;
-	/**
-	 * Settles once the renderer is loaded ("<renderer>; <WebGL2
-	 * implementation>"), on the guest's first GL use, or at once with
-	 * `eager` or load(); rejects if it cannot be (logged). Never settles
-	 * while the guest uses no GL.
-	 */
 	readonly loaded: Promise<string>;
-	#vsock: Vsock | undefined;
+	#loader: GlLoader;
 	#gpu: GpuRenderer | undefined;
-	#loader: GlLoader | undefined;
-	#custom: VtestRenderer | undefined;
-	#log: (msg: string) => void;
-	#host: StreamHost | undefined;
-	#listener: VsockListener | undefined;
-	#conns = new Set<VsockConnection>();
-	#down = false;
-	#linked!: () => void;
 
-	/** @internal Use createKernel({ gl }). */
-	constructor(vsock: Vsock | undefined, prep: GlPrep, log: (msg: string) => void) {
-		this.#vsock = vsock;
-		this.#gpu = prep.gpu;
+	constructor(prep: GlPrep, log: (msg: string) => void) {
 		this.#loader = prep.loader;
-		this.#custom = prep.opts.renderer;
-		this.#log = log;
-		this.loaded = this.#loader ? this.#loader.loaded.then((c) => describe(c)) : this.#custom ? Promise.resolve("custom renderer") : Promise.reject(new Error("no renderer"));
+		this.#gpu = prep.gpu;
+		this.loaded = prep.loader.loaded.then(describe);
 		this.loaded.catch(() => {});
-		this.ready = this.#start(prep.opts);
-		this.ready.catch((e) => log(`[host] gl: ${(e as Error)?.message ?? e}; the guest gets no GL renderer`));
+		this.ready = prep.loader.status.state === "failed"
+			? Promise.reject(new Error(prep.loader.status.error ?? "no renderer"))
+			: prep.opts.eager ? this.load() : Promise.resolve("virglrenderer (wasm), loaded on first use; virtio-gpu 3D");
+		this.ready.catch((e) => log(`[host] gl: ${(e as Error).message}`));
 	}
 
-	/** Bridges and clients being served, the renderer's counters, and virtio-gpu's (with `gpu`). */
 	get stats(): GlStats {
-		const s: GlStats = this.#host?.stats ?? { streams: 0, clients: 0, opened: 0 };
-		return this.#gpu ? { ...s, gpu: { ...this.#gpu.stats } } : s;
+		return { gpu: this.#gpu && { ...this.#gpu.stats } };
 	}
 
-	/** Where the wasm renderer is: not loaded yet, loading, ready (with how long the load took), failed. */
 	get status(): GlRendererStatus {
-		if (this.#loader) return { ...this.#loader.status };
-		return { state: "ready", eager: true, startedAt: null, loadMs: null, error: null, what: "custom renderer (gl.renderer)", webgl: null, losses: 0, renewals: 0 };
+		return { ...this.#loader.status };
 	}
 
-	/** Load the renderer now, as the guest's first GL use would (nothing if it is loaded or loading); resolves as `loaded`. */
 	load(): Promise<string> {
-		this.#loader?.load().catch(() => {});
+		this.#loader.load().catch(() => {});
 		return this.loaded;
 	}
 
-	/**
-	 * With `gpu`: virtio-gpu's renderer side (gl-gpu.ts), on this thread:
-	 * `scanout`, `drawFrame(ctx)` (the scanout's latest frame into a 2D
-	 * canvas, no readback), `frame()` (a readback, for screenshots),
-	 * `texture(resourceId)` (a guest resource's WebGLTexture), `stats`,
-	 * `onFrame`. Undefined without `gpu` or without WebGL2 (the 2D device).
-	 */
 	get gpu(): GpuRenderer | undefined {
 		return this.#gpu;
 	}
 
-	async #start(opts: GlOptions): Promise<string> {
-		const loader = this.#loader;
-		if (loader?.status.state === "failed") throw new Error(loader.status.error ?? "no renderer");
-		// Eager: up now, or the reason it is not (the loader may have started before the kernel booted).
-		const core = loader && (opts.eager ? await loader.load() : null);
-		if (!this.#vsock) {
-			// virtio-gpu alone (no vsock: no vtest link).
-			return core ? `${describe(core)}; virtio-gpu only` : "virglrenderer (wasm), loaded on first use; virtio-gpu only";
-		}
-		let renderer: VtestRenderer;
-		let what: string;
-		if (this.#custom) {
-			renderer = this.#custom;
-			what = await renderer.init();
-		} else {
-			renderer = new LazyVtestRenderer(loader!, opts.strictWaits ?? false);
-			what = core ? describe(core) : "virglrenderer (wasm), loaded on the guest's first GL use";
-			await renderer.init();
-		}
-		if (this.#gpu) what += "; virtio-gpu 3D";
-		if (this.#down) throw new Error("the kernel exited");
-		this.#host = new StreamHost(renderer);
-		this.#listener = this.#vsock.listen(GL_PORT, (conn) => this.#serve(conn));
-		this.#log(`[host] gl: ${what}, on vsock port ${GL_PORT}`);
-		if (opts.forwarder ?? true) {
-			// The forwarder logs this over the link once it has its vtest socket.
-			const linked = new Promise<void>((r) => (this.#linked = r));
-			await this.#startForwarder();
-			let timer: ReturnType<typeof setTimeout> | undefined;
-			await Promise.race([linked, new Promise<never>((_, rej) => (timer = setTimeout(() =>
-				rej(new Error(`the guest's forwarder did not link within ${LINK_TIMEOUT_MS / 1000} s`)), LINK_TIMEOUT_MS)))])
-				.finally(() => clearTimeout(timer));
-		}
-		return what;
-	}
-
-	#serve(conn: VsockConnection): void {
-		this.#conns.add(conn);
-		const log = (s: string) => {
-			this.#log(`[gl] ${s}`);
-			if (s.startsWith("ready: vtest clients on ")) this.#linked?.();
-		};
-		this.#host!.serve(conn.readable, conn.writable as WritableStream<Uint8Array>, { log })
-			.catch((e) => {
-				if (!this.#down) this.#log(`[host] gl: the forwarder's link broke: ${(e as Error)?.message ?? e}`);
-				conn.reset();
-			})
-			.finally(() => this.#conns.delete(conn));
-	}
-
-	/** Runs the forwarder (it exits at once, in the background or because one runs); throws why it failed. */
-	async #startForwarder(): Promise<void> {
-		let r;
-		try {
-			r = await guestRun(this.#vsock!, GL_FORWARDER[0]!, [...GL_FORWARDER.slice(1), "bridge", "--link", `vsock:2:${GL_PORT}`, "--daemon"], FORWARDER_TIMEOUT_MS);
-		} catch (e) {
-			const msg = (e as Error)?.message ?? String(e);
-			if (e instanceof PtyError && e.code === "EREMOTE" && noKwbox(msg))
-				throw new Error(`the guest has no ${KWBOX} (a base from before kwbox); start a forwarder yourself`, { cause: e });
-			throw new Error(`cannot start the guest's forwarder: ${msg}`, { cause: e });
-		}
-		if (r.exitCode !== 0)
-			throw new Error(`the guest's forwarder failed: ${r.stderr.trim() || `exit ${r.exitCode ?? `signal ${r.signal}`}`}`);
-	}
-
-	/** @internal The kernel exited. */
 	shutdown(): void {
-		this.#down = true;
-		this.#listener?.close();
-		for (const c of this.#conns) c.reset();
 		this.#gpu?.reset();
 	}
 }
@@ -291,12 +103,11 @@ export class GlHost {
 interface VirglModule {
 	virgl: {
 		init(gl: WebGL2RenderingContext): number;
-		Renderer: new (gl: WebGL2RenderingContext, opts?: { strictWaits?: boolean }) => VtestRenderer;
 		gpu: VirglGpuApi;
 	};
 }
 
-/** One module instance and its WebGL2 context, which the vtest link and virtio-gpu share. */
+/** One module instance and its WebGL2 context for Android virtio-gpu. */
 interface GlCore extends GpuRendererCore {
 	module: VirglModule;
 }
@@ -531,118 +342,9 @@ export class GlLoader {
 	}
 }
 
-/**
- * The vtest link's renderer, made from the loaded module on the first
- * client (an OPEN on the forwarder's link), which starts the load. Until
- * then clients are only noted, and their bytes wait (feed() returns a
- * promise, so StreamHost reads no more from the link and vsock credit holds
- * the forwarder). If the renderer cannot be had, each client is closed
- * (the guest's Mesa sees its vtest socket end). When the renderer's WebGL2
- * context is lost, every client is closed (its GL state is gone) and the
- * next one gets a new renderer (GlLoader.get()).
- */
-class LazyVtestRenderer implements VtestRenderer {
-	onreply: (id: number, bytes: Uint8Array) => void = () => {};
-	onclose: (id: number, why: string) => void = () => {};
-	#loader: GlLoader;
-	#strict: boolean;
-	#real: VtestRenderer | null = null;
-	/** The renderer #real runs on, and the clients opened on it. */
-	#core: GlCore | null = null;
-	#ids = new Set<number>();
-	#ready: Promise<VtestRenderer> | null = null;
-	/** Clients waiting for the renderer. */
-	#opened = new Set<number>();
-
-	constructor(loader: GlLoader, strictWaits: boolean) {
-		this.#loader = loader;
-		this.#strict = strictWaits;
-		// Loaded for virtio-gpu (or eagerly): made now too, so that totals() counts from then on.
-		loader.loaded.then(() => void this.#start().catch(() => {}), () => {});
-		loader.onLost((c) => {
-			if (c !== this.#core) return;
-			// Every client's contexts and resources were in it: end them (the
-			// guest's Mesa sees its vtest socket end), and leave the old module
-			// (closing them there first stops its polls of parked clients).
-			const r = this.#real!, ids = [...this.#ids];
-			this.#real = this.#core = this.#ready = null;
-			this.#ids.clear();
-			for (const id of ids) {
-				try {
-					r.close(id);
-				} catch {}
-				this.onclose(id, "the WebGL2 context was lost");
-			}
-		});
-	}
-
-	async init(): Promise<string> {
-		return "virglrenderer (wasm), loaded on first use";
-	}
-
-	#start(): Promise<VtestRenderer> {
-		const p = this.#ready ??= this.#loader.get().then(async (c) => {
-			const r = new c.module.virgl.Renderer(c.gl, { strictWaits: this.#strict });
-			await r.init();
-			r.onreply = (id, b) => this.onreply(id, b);
-			r.onclose = (id, why) => {
-				this.#ids.delete(id);
-				this.onclose(id, why);
-			};
-			this.#real = r;
-			this.#core = c;
-			for (const id of this.#opened) {
-				r.open(id);
-				this.#ids.add(id);
-			}
-			this.#opened.clear();
-			return r;
-		}, (e: unknown) => {
-			// The next client tries again (GlLoader.get(): a renderer that failed to load stays failed).
-			if (this.#ready === p) this.#ready = null;
-			const why = (e as Error)?.message ?? String(e);
-			const ids = [...this.#opened];
-			this.#opened.clear();
-			for (const id of ids) this.onclose(id, `no renderer: ${why}`);
-			throw e;
-		});
-		return p;
-	}
-
-	open(id: number): void {
-		if (this.#real) {
-			this.#ids.add(id);
-			return this.#real.open(id);
-		}
-		this.#opened.add(id);
-		this.#start().catch(() => {});
-	}
-
-	feed(id: number, bytes: Uint8Array): unknown {
-		if (this.#real) return this.#real.feed(id, bytes);
-		if (!this.#ready || !this.#opened.has(id)) return undefined;
-		// Busy until the renderer is up; then these bytes go first.
-		return this.#ready.then((r) => r.feed(id, bytes), () => {});
-	}
-
-	close(id: number): void {
-		this.#opened.delete(id);
-		if (this.#ids.delete(id)) this.#real?.close(id);
-	}
-
-	stats(id: number): { parks: number; parkedMs: number } | undefined {
-		return this.#real?.stats?.(id);
-	}
-
-	totals(): VirglTotals | undefined {
-		return this.#real?.totals?.();
-	}
-}
-
-/** @internal What createKernel({ gl }) prepared before the kernel boots: the options, the renderer's loader, virtio-gpu's side. */
 export interface GlPrep {
 	opts: GlOptions;
-	loader?: GlLoader;
+	loader: GlLoader;
 	gpu?: GpuRenderer;
 }
 
@@ -662,27 +364,15 @@ function webglName(gl: WebGL2RenderingContext): string {
  * was made where this could load; then the probe is skipped, so the device
  * offers 3D again (a failure shows at the guest's next 3D use).
  */
-export function prepareGl(opt: GlOption | undefined, gpu: boolean, vsock: boolean, defaultModule: URL | undefined, log: (msg: string) => void, restoring = false): GlPrep | undefined {
-	if (!opt) return undefined;
+export function prepareGl(opt: GlOption | undefined, gpu: boolean, defaultModule: URL | undefined, log: (msg: string) => void, restoring = false): GlPrep | undefined {
+	if (!opt || !gpu) return undefined;
 	const opts: GlOptions = opt === true ? {} : opt;
 	const module = opts.module ?? defaultModule;
-	if (opts.renderer) {
-		if (gpu) log("[host] gpu: 2D only: gl.renderer is a vtest renderer, which virtio-gpu cannot use");
-		if (!vsock) {
-			log("[host] gl: needs the vsock device (vsock: false was given, or vsock.raw); the guest gets no GL renderer");
-			return undefined;
-		}
-		return { opts };
-	}
 	const why = typeof OffscreenCanvas !== "function" ? "no WebGL2 on this thread (no OffscreenCanvas; Node has none)"
 		: !module ? "no renderer module (this entry bundles none; pass gl.module, the URL of virgl.mjs)" : "";
 	if (why) {
 		if (gpu) log(`[host] gpu: 2D only: ${why}`);
-		log(`[host] gl: ${why}, so it is ignored${typeof OffscreenCanvas !== "function" ? "; pass gl.renderer to use a renderer of your own" : ""}`);
-		return undefined;
-	}
-	if (!vsock && !gpu) {
-		log("[host] gl: needs the vsock device (vsock: false was given, or vsock.raw); the guest gets no GL renderer");
+		log(`[host] gl: ${why}`);
 		return undefined;
 	}
 	const eager = !!opts.eager;
@@ -695,7 +385,6 @@ export function prepareGl(opt: GlOption | undefined, gpu: boolean, vsock: boolea
 	}
 	const loader = new GlLoader(String(module), log, eager, failed || undefined);
 	if (eager) loader.load().catch(() => {});
-	if (!gpu) return { opts, loader };
 	if (failed) {
 		log(`[host] gpu: 2D only: ${failed}`);
 		return { opts, loader };
@@ -709,7 +398,7 @@ export function prepareGl(opt: GlOption | undefined, gpu: boolean, vsock: boolea
  * @internal createKernel's `gl` once the kernel runs: a GlHost, or
  * undefined where prepareGl() found GL could not be had.
  */
-export function startGl(prep: GlPrep | undefined, vsock: Vsock | undefined, log: (msg: string) => void): GlHost | undefined {
+export function startGl(prep: GlPrep | undefined, log: (msg: string) => void): GlHost | undefined {
 	if (!prep) return undefined;
-	return new GlHost(vsock, prep, log);
+	return new GlHost(prep, log);
 }

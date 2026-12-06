@@ -20,7 +20,6 @@ fetch_verified "https://github.com/pithings/unkernel/releases/download/$ANDROID_
 release="https://github.com/pithings/unkernel/releases/download/$ANDROID_PROBE_KERNEL_VERSION"
 fetch_verified "$release/virgl.mjs" "$build/gl-wasm/virgl.mjs" "$ANDROID_PROBE_GL_JS_SHA256"
 fetch_verified "$release/virgl.wasm" "$build/gl-wasm/virgl.wasm" "$ANDROID_PROBE_GL_WASM_SHA256"
-fetch_verified "$release/kwvk-naga.wasm" "$build/vk/kwvk-naga.wasm" "$ANDROID_PROBE_VK_NAGA_SHA256"
 # Keep the SDK build's default bundle in sync without replacing a local kernel build.
 if [ ! -e "$base_bundle" ]; then
 	mkdir -p "$(dirname "$base_bundle")"

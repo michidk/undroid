@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Pooya Parsa <pooya@pi0.io>
-// "kwsparse": a sparse disk image, the format of the data disk template
-// (kernel/build.sh datadisk, bundled as the custom section
-// "unkernel.datadisk") and of the page's data disk export. Shared by the
-// SDK, the page and kernel/tools/kwsparse.mjs.
+// Sparse disk encoding used for disk export and snapshot storage.
 //
 // Layout (all little-endian), usually gzip-compressed (.kwsparse.gz):
 //   0      "KWSPARS1"         magic (8 bytes)
