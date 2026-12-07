@@ -39,3 +39,4 @@ edits = android / 'apk-edits'
 edits.write_text('\n'.join(line for line in edits.read_text().splitlines() if not line.startswith('product/app/org.mozilla.fennec_fdroid/')) + '\n')
 provision = android / 'rootfs/usr/lib/kw-android/provision.sh'
 provision.write_text(provision.read_text().replace('cmd role add-role-holder $r org.mozilla.fennec_fdroid', 'cmd role add-role-holder $r de.baumann.browser'))
+(android / 'rootfs/product/etc/preferred-apps/kw-browser.xml').unlink(missing_ok=True)
