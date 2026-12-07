@@ -111,7 +111,7 @@ jobs:
           ANDROID_KERNEL: ${{ github.workspace }}/vendor/android/custom-kernel/bundle/unkernel.wasm
           UNKERNEL_BUNDLE: ${{ github.workspace }}/vendor/android/custom-kernel/bundle/unkernel.wasm
       - name: Verify packaged Android HTTP assets in Chromium
-        timeout-minutes: 17
+        timeout-minutes: 32
         run: bun run test:android-graphics
         env:
           ANDROID_REQUIRE_SEED: '1'

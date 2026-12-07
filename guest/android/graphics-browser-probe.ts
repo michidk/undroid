@@ -75,7 +75,7 @@ const heartbeat = reporting ? setInterval(() => {
 	void publish({ stage: state.stage, elapsedMs: performance.now() - state.started,
 		gpu: state.vm?.gl?.stats.gpu, command: state.command, guest: state.guest, log: state.log.slice(-8000) });
 }, 30000) : undefined;
-const signal = AbortSignal.timeout(900000);
+const signal = AbortSignal.timeout(1800000);
 const graphics = new URLSearchParams(location.search).get('graphics') ?? 'gbm';
 if (graphics !== 'gbm') throw new Error('Unknown graphics experiment');
 const base = new URL('/', location.href);

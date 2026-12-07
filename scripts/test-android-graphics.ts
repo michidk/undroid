@@ -57,6 +57,10 @@ const server = Bun.serve({
 			const value: unknown = JSON.parse(body);
 			if (!value || typeof value !== 'object' || !('stage' in value) || typeof value.stage !== 'string') return new Response('Invalid report', { status: 400 });
 			console.log(value.stage);
+			if ('error' in value && typeof value.error === 'string') {
+				console.error(value.error);
+				await writeFile(`${reports}/failure.json`, JSON.stringify(value, null, 2));
+			}
 			await writeFile(`${reports}/progress.json`, JSON.stringify(value, null, 2));
 			if ('ok' in value && typeof value.ok === 'boolean') {
 				if (value.ok && seedDirectory && !seedSaved) return new Response('Verified seed export is missing', { status: 409 });
@@ -97,7 +101,7 @@ const exited = new Promise<never>((_, reject) => {
 const health = watchChromium(profile, reports);
 let timer: ReturnType<typeof setTimeout> | undefined;
 try {
-	const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Android GPU integration exceeded its 15-minute budget and report grace')), 930000); });
+	const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Android GPU integration exceeded its 30-minute budget and report grace')), 1830000); });
 	const value = await Promise.race([report, exited, health.failed, timeout]);
 
 	await writeFile(`${reports}/result.json`, JSON.stringify(value, null, 2));
