@@ -15,7 +15,7 @@ mkdir -p "$source_root/vendor/toolchain" "$source_root/vendor/downloads" "$sourc
 python3 "$root/guest/android/virtio/adapt-source.py" "$source_root"
 mkdir -p "$root/vendor/android/web"
 zig="${ZIG:-$(command -v zig)}"
-args=(env "ZIG=$zig" "JOBS=${JOBS:-2}" "KW_ANDROID_OUT=$root/vendor/android/image" "KW_EROFS_COMPRESS=${KW_EROFS_COMPRESS:-zstd,level=19}")
+args=(env "ZIG=$zig" "JOBS=${JOBS:-2}" "KW_ANDROID_OUT=$root/vendor/android/image" "KW_EROFS_COMPRESS=${KW_EROFS_COMPRESS:-zstd,level=15}")
 if [ -n "${KW_ANDROID_KEY:-}" ]; then
     args+=("KW_ANDROID_KEY=$KW_ANDROID_KEY" "KW_ANDROID_KEY_PASS=${KW_ANDROID_KEY_PASS:-}")
 fi

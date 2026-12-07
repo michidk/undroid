@@ -31,7 +31,7 @@ jobs:
         if: steps.packed.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends attr openssl util-linux e2fsprogs strace
+          sudo apt-get install -y -q --no-install-recommends attr openssl util-linux e2fsprogs
       - name: Fetch verified source recipe
         if: steps.packed.outputs.cache-hit != 'true'
         run: python3 guest/android/prepare-system.py
@@ -44,7 +44,6 @@ jobs:
             vendor/android/source/vendor/build/android-test-key.p12
           key: android-virtio-inputs-v1-${{ hashFiles('guest/android/images.json') }}
       - name: Build unified Android17 root
-        timeout-minutes: 12
         if: steps.packed.outputs.cache-hit != 'true'
         run: bash scripts/android-image-census.sh
       - uses: actions/upload-artifact@v4
