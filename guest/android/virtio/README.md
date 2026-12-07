@@ -15,7 +15,10 @@ UTM archive and qcow2 member, as well as each preinstalled APK. The recipe
 merges the system, system_ext, product, vendor, odm and module partitions,
 patches init/netbpfload/libmeminfo with input checksums, repacks the APEXes,
 preserves SELinux labels and capabilities, and verifies its EROFS extraction
-against the staged root. It uses the image's native DRM composer,
+against the staged root. Undroid selects zstd level 19 through the recipe's
+`KW_EROFS_COMPRESS` option; the upstream level 22 did not finish within the
+90-minute runner budget. The published image must still pass the 900 MB
+size check. It uses the image's native DRM composer,
 Mesa virgl and minigbm. No Wayland service, compositor or input FIFO is added.
 The upstream recipe and files retain their GPL and contributor attribution.
 

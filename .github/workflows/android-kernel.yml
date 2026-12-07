@@ -91,6 +91,7 @@ jobs:
           ANDROID_KERNEL: vendor/build/bundle/unkernel.wasm
         run: timeout 210 node guest/android/multicore-probe.ts
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: android-kernel
           include-hidden-files: true
