@@ -77,6 +77,8 @@ export function createDirectDisplay(vm: KernelHandle, container: HTMLElement, wi
 		if (event instanceof PointerEvent && event.pointerId === activePointer) release();
 	}, { signal: events.signal });
 	canvas.addEventListener('blur', release, { signal: events.signal });
+	window.addEventListener('blur', release, { signal: events.signal });
+	document.addEventListener('visibilitychange', () => { if (document.hidden) release(); }, { signal: events.signal });
 	canvas.addEventListener('contextmenu', event => {
 		event.preventDefault(); vm.evdev?.key(158, true); vm.evdev?.key(158, false);
 	}, { signal: events.signal });

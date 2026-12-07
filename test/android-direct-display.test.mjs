@@ -77,6 +77,9 @@ test('direct display injects evdev input in order and releases it on cancellatio
 			['move', 0.5, 0.5], ['button', 0x110, true],
 			['move', 0.75, 0.75], ['button', 0x110, false], ['release'],
 		]);
+		canvas.dispatchEvent(event('pointerdown', 1));
+		window.dispatchEvent(new Event('blur'));
+		expect(calls.slice(-2)).toEqual([['button', 0x110, false], ['release']]);
 		display.dispose();
 		expect(container.children.length).toBe(0);
 		const length = calls.length;

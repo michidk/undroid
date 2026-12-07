@@ -26,7 +26,7 @@ desktop packages.
 | `tools/` | Initramfs writer and pinned EROFS build tools |
 
 ```sh
-guest/android/virtio/build-kernel.sh
+bash guest/android/virtio/build-kernel.sh
 bun run android:prepare
 bun run android:check
 bun run test:android

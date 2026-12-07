@@ -7,6 +7,9 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 [ "$(df -Pk "$root" | awk 'NR==2 {print $4}')" -ge 58593750 ] || { echo 'Keep at least 60 GB free before building Android images' >&2; exit 1; }
 python3 "$root/guest/android/prepare-system.py"
 source_root="$root/vendor/android/source"
+# The recipe drops to the runner user to build erofs-utils. Create its
+# parent directories before sudo so they remain writable by that user.
+mkdir -p "$source_root/vendor/toolchain" "$source_root/vendor/downloads" "$source_root/vendor/build"
 # Keep upstream patches, APEX repacking, labels and verification together.
 # Only replace its optional tty service; the outer bootstrap serves control.
 python3 "$root/guest/android/virtio/adapt-source.py" "$source_root"

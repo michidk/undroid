@@ -42,7 +42,7 @@ function element<T extends HTMLElement>(id: string, ctor: { new(...args: never[]
 const rememberedSetup = browserLaunchSettings();
 const graphicsMode = element('graphics-mode', HTMLSelectElement);
 const graphicsMessage = element('graphics-message', HTMLParagraphElement);
-graphicsMode.value = 'webgl';
+graphicsMode.value = rememberedSetup.graphics;
 const cpuMode = element('cpu-mode', HTMLSelectElement);
 const displayMode = element('display-mode', HTMLSelectElement);
 const compileMode = element('compile-mode', HTMLSelectElement);

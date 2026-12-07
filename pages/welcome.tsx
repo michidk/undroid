@@ -12,7 +12,7 @@ export function Welcome({ hidden }: { hidden: boolean }) {
 	return <section className="welcome" hidden={hidden} aria-labelledby="welcome-title">
 		<div className="welcome-copy">
 			<h1 id="welcome-title">A real Android.<br /><span>Inside your browser.</span></h1>
-			<p className="welcome-description">Boot Android 13, install an APK, and see what your app can do. Everything runs locally in this tab.</p>
+			<p className="welcome-description">Boot Android 17, install an APK, and see what your app can do. Everything runs locally in this tab.</p>
 			<p className="welcome-explanation">Under the hood: a real Linux kernel in WebAssembly, Android’s app framework, and WebGL graphics. This takes serious CPU power and 2 GiB of memory. Startup can take several minutes.</p>
 			<ul className="welcome-capabilities"><li><Upload />Try your own APKs</li><li><Globe2 />Connect apps to the internet</li><li><Settings2 />Simulate device conditions</li></ul>
 			<p className="welcome-compatibility">Use a current Chrome or Chromium browser. ARM64 and universal APKs are supported; app compatibility varies.</p>

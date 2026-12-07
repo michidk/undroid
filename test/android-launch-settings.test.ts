@@ -27,3 +27,9 @@ test('eight-core and high-resolution settings persist and explicit URLs still wi
 			{ cpus: '4', display: 'standard', graphics: 'webgl', compile: 'off' });
 	}
 });
+
+
+test('native rendering rejects saved software mode but preserves explicit unsupported URL values for launch validation', () => {
+	assert.throws(() => parseLaunchSettings({ cpus: '2', display: 'standard', graphics: 'software', compile: 'off' }));
+	assert.equal(readLaunchSettings(new URLSearchParams('graphics=software'), null).graphics, 'software');
+});
