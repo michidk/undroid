@@ -25,7 +25,7 @@ jobs:
             vendor/build/bundle/unkernel.wasm
             vendor/build/kernel/.config
             vendor/build/kernel-smp/.config
-          key: android-virtio-kernel-v1-${{ runner.os }}-${{ hashFiles('kernel/**', 'src/**', 'include/**', 'guest/base/**', 'guest/src/**', 'guest/lib/**', 'guest/build.sh', 'guest/android/kernel.config', 'guest/android/images.json', 'guest/android/prepare-system.py', 'guest/android/virtio/**', 'build.zig*', '.github/workflows/android-kernel.yml') }}
+          key: android-virtio-kernel-v1-${{ runner.os }}-${{ hashFiles('kernel/**', 'src/**', 'include/**', 'guest/base/**', 'guest/src/**', 'guest/lib/**', 'guest/build.sh', 'guest/android/kernel.config', 'guest/android/images.json', 'guest/android/prepare-system.py', 'guest/android/virtio/build-kernel.sh', 'build.zig*', '.github/workflows/android-kernel.yml') }}
       - name: Make room on the disposable runner
         if: steps.kernel.outputs.cache-hit != 'true'
         run: |

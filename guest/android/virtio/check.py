@@ -58,7 +58,7 @@ with tempfile.TemporaryDirectory() as temporary:
     preferred.write_text('<item name="org.mozilla.fennec_fdroid/org.mozilla.fenix.IntentReceiverActivity" />')
     for _ in range(2):
         subprocess.run([sys.executable, str(publish.with_name('adapt-source.py')), str(root)], check=True)
-    assert not preferred.exists()
+    assert preferred.read_text() == '<preferred-activities />\n'
     assert app_pins.read_text() == 'ANDROID_APPS=(\n"org.fossify.math_10.apk math-pin"\n)\nANDROID_APPS_LIBS=()\n'
     assert edits.read_text() == 'product/app/webview/webview.apk webview-pin edits\n'
     assert provision.read_text() == 'cmd role add-role-holder $r de.baumann.browser\n'
