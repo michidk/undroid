@@ -15,7 +15,7 @@ import { exportBrowserSeed } from './browser-seed.ts';
 import { parseNetworkSettings } from '../../pages/network.ts';
 import type { KernelHandle } from '../../js/web.ts';
 
-const state: { stage: string; started: number; log: string; error?: string; vm?: KernelHandle; desktop?: Awaited<ReturnType<typeof createDirectDisplay>>; exec?: (command: string, input?: Uint8Array) => Promise<string>; android?: string } = {
+const state: { stage: string; started: number; log: string; error?: string; exit?: Pick<Awaited<KernelHandle['exited']>, 'code' | 'kind' | 'reason'>; vm?: KernelHandle; desktop?: Awaited<ReturnType<typeof createDirectDisplay>>; exec?: (command: string, input?: Uint8Array) => Promise<string>; android?: string } = {
 	stage: 'starting', started: performance.now(), log: '',
 };
 Object.assign(window, { androidGraphicsProbe: state });
@@ -85,14 +85,17 @@ try {
 	const boot = parseBootAssets(await (await fetch(asset('android/boot.json'))).json());
 	const network = parseNetworkSettings('wisp', parameters.get('wisp') ?? '', true);
 	if (network.mode !== 'wisp') throw new Error('Browser verification requires WISP');
+	const consoleDecoder = new TextDecoder();
 	const vm = state.vm = await sdk.createKernel({
 		kernel: asset('runtime/unkernel.wasm'), worker: true, memoryMiB: 2048, memoryFallbackMiB: [], cpus: config.cpus,
 		net: { kind: 'net', backend: { kind: 'wisp', servers: network.servers } },
 		gl: { eager: true }, profile: profiling ? { hz: 0, insns: 1000000 } : undefined, gpu: true, display: { width: config.width, height: config.height }, signal,
 		disks: ['system'].map(name => ({ kind: 'http', url: asset(`android/${name}.erofs`), readOnly: true })),
-		cmdline: 'console=hvc0 rdinit=/init loglevel=3 androidboot.hardware=virtio kwinput.touch=1 -- androidboot.selinux=permissive androidboot.serialno=unkernel',
+		cmdline: 'console=hvc0 rdinit=/init loglevel=7 androidboot.hardware=virtio kwinput.touch=1 -- androidboot.selinux=permissive androidboot.serialno=unkernel',
+		onOutput: bytes => { state.log = (state.log + consoleDecoder.decode(bytes, { stream: true })).slice(-60000); },
 		log: line => { state.log = (state.log + line + '\n').slice(-60000); },
 	});
+	void vm.exited.then(({ code, kind, reason }) => { state.exit = { code, kind, reason }; });
 	const exec = async (command: string, input?: Uint8Array) => {
 		const result = await vm.exec('/bin/sh', ['-ec', command], { input, signal, env: { ANDROID_DISK_FORMAT: 'erofs' } });
 		if (result.exitCode) throw new Error(result.stderr || result.stdout || command);
@@ -238,6 +241,13 @@ cat /tmp/undroid-network-check >&2; exit 1`);
 	state.error = String(cause); note(`Failed: ${String(cause)}`);
 	try { await collectPerformance(); } catch (error) { performanceReport = { error: String(error) }; }
 	let input: string | undefined;
+	let bootLog: string | undefined;
+	if (state.vm && !state.exit && !signal.aborted) {
+		try {
+			const result = await state.vm.exec('/bin/sh', ['-c', 'tail -120 /tmp/android-init.log; dmesg | tail -100'], { signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]) });
+			bootLog = result.stdout + result.stderr;
+		} catch (error) { bootLog = String(error); }
+	}
 	if (state.exec && state.android && !signal.aborted) {
 		try {
 			input = await state.exec(`${state.android}cmd settings get secure navigation_mode
@@ -247,7 +257,7 @@ ${state.android}dumpsys -t 2 activity activities || true
 ${state.android}dumpsys -t 2 window windows || true`);
 		} catch (inspectionError) { input = String(inspectionError); }
 	}
-	await publish({ ok: false, stage: state.stage, error: state.error, config, startupReadyMs, compiledVerification, benchmark, navigation, performance: performanceReport, elapsedMs: performance.now() - state.started, log: state.log.slice(-16000), input: input?.slice(0, 32000), gpu: state.vm?.gl?.stats.gpu, transport: state.desktop?.stats });
+	await publish({ ok: false, stage: state.stage, error: state.error, config, startupReadyMs, compiledVerification, benchmark, navigation, performance: performanceReport, elapsedMs: performance.now() - state.started, exit: state.exit, bootLog: bootLog?.slice(-8000), log: state.log.slice(-16000), input: input?.slice(0, 24000), gpu: state.vm?.gl?.stats.gpu, transport: state.desktop?.stats });
 	state.desktop?.dispose(); await state.vm?.stop();
 } finally {
 	clearInterval(heartbeat);
