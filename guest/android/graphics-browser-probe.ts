@@ -252,9 +252,9 @@ cat /tmp/undroid-network-check >&2; exit 1`);
 			bootLog = result.stdout + result.stderr;
 		} catch (error) { bootLog = String(error); }
 	}
-	if (state.exec && state.android && !signal.aborted) {
+	if (state.vm && state.android && !signal.aborted) {
 		try {
-			input = await state.exec(`${state.android}getprop sys.boot_completed
+			const result = await state.vm.exec('/bin/sh', ['-c', `${state.android}getprop sys.boot_completed
 ${state.android}getprop init.svc.kwprovision
 ${state.android}getprop sys.user.0.ce_available
 ${state.android}cmd settings get global device_provisioned
@@ -267,10 +267,11 @@ ${state.android}cmd settings get secure navigation_mode
 ${state.android}cmd overlay list | grep navbar || true
 ${state.android}dumpsys -t 2 input || true
 ${state.android}dumpsys -t 2 activity activities || true
-${state.android}dumpsys -t 2 window windows || true`);
+${state.android}dumpsys -t 2 window windows || true`], { signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) });
+			input = result.stdout + result.stderr;
 		} catch (inspectionError) { input = String(inspectionError); }
 	}
-	await publish({ ok: false, stage: state.stage, error: state.error, config, startupReadyMs, compiledVerification, benchmark, navigation, performance: performanceReport, elapsedMs: performance.now() - state.started, guest: state.guest, exit: state.exit, bootLog: bootLog?.slice(-8000), log: state.log.slice(state.android ? -16000 : -48000), input: input?.slice(0, 24000), gpu: state.vm?.gl?.stats.gpu, transport: state.desktop?.stats });
+	await publish({ ok: false, stage: state.stage, error: state.error, config, startupReadyMs, compiledVerification, benchmark, navigation, performance: performanceReport, elapsedMs: performance.now() - state.started, guest: state.guest, exit: state.exit, bootLog: bootLog?.slice(-4000), log: state.log.slice(state.android ? -12000 : -36000), input: input?.slice(0, 16000), gpu: state.vm?.gl?.stats.gpu, transport: state.desktop?.stats });
 	state.desktop?.dispose(); await state.vm?.stop();
 } finally {
 	clearInterval(heartbeat);

@@ -33,6 +33,8 @@ if (!await Bun.file(`${site}/runtime/web.mjs`).exists()) throw new Error('Build 
 const boot = parseBootAssets(await Bun.file(`${site}/android/boot.json`).json());
 if (process.env.ANDROID_REQUIRE_SEED === '1' && !boot.seed) throw new Error('Prepared browser verification requires a packaged seed');
 let resolveReport: (value: unknown) => void = () => {};
+let failureTimer: ReturnType<typeof setTimeout> | undefined;
+let startupTimer: ReturnType<typeof setTimeout> | undefined;
 const report = new Promise<unknown>(done => { resolveReport = done; });
 const server = Bun.serve({
 	hostname: '127.0.0.1', port: 0, idleTimeout: 120, maxRequestBodySize: 160 * 1024 * 1024,
@@ -56,10 +58,12 @@ const server = Bun.serve({
 			if (body.length > 65536) return new Response('Report too large', { status: 413 });
 			const value: unknown = JSON.parse(body);
 			if (!value || typeof value !== 'object' || !('stage' in value) || typeof value.stage !== 'string') return new Response('Invalid report', { status: 400 });
+			clearTimeout(startupTimer);
 			console.log(value.stage);
 			if ('error' in value && typeof value.error === 'string') {
 				console.error(value.error);
 				await writeFile(`${reports}/failure.json`, JSON.stringify(value, null, 2));
+				failureTimer ??= setTimeout(() => resolveReport({ ...value, ok: false }), 30000);
 			}
 			await writeFile(`${reports}/progress.json`, JSON.stringify(value, null, 2));
 			if ('ok' in value && typeof value.ok === 'boolean') {
@@ -101,14 +105,15 @@ const exited = new Promise<never>((_, reject) => {
 const health = watchChromium(profile, reports);
 let timer: ReturnType<typeof setTimeout> | undefined;
 try {
+	const startup = new Promise<never>((_, reject) => { startupTimer = setTimeout(() => reject(new Error('Chromium did not load the Android probe within 90 seconds; inspect browser.log')), 90000); });
 	const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Android GPU integration exceeded its 30-minute budget and report grace')), 1830000); });
-	const value = await Promise.race([report, exited, health.failed, timeout]);
+	const value = await Promise.race([report, exited, health.failed, timeout, startup]);
 
 	await writeFile(`${reports}/result.json`, JSON.stringify(value, null, 2));
 	if (!value || typeof value !== 'object' || !('ok' in value) || value.ok !== true) throw new Error('Android GPU integration failed; inspect result.json');
 	console.log('PASS: Android Mesa/virgl frames, Settings input, stock Home, local APK installation and guest HTTPS through WISP. Host uses SwiftShader; this is a correctness check.');
 } finally {
-	clearTimeout(timer);
+	clearTimeout(timer); clearTimeout(failureTimer); clearTimeout(startupTimer);
 	await health.stop();
 	if (chrome.pid) { try { process.kill(-chrome.pid, 'SIGKILL'); } catch { /* Already exited. */ } }
 	await writeFile(`${reports}/browser.log`, stderr);
