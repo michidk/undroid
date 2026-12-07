@@ -91,7 +91,7 @@ try {
 		net: { kind: 'net', backend: { kind: 'wisp', servers: network.servers } },
 		gl: { eager: true }, profile: profiling ? { hz: 0, insns: 1000000 } : undefined, gpu: true, display: { width: config.width, height: config.height }, signal,
 		disks: ['system'].map(name => ({ kind: 'http', url: asset(`android/${name}.erofs`), readOnly: true })),
-		cmdline: 'console=hvc0 rdinit=/init loglevel=7 androidboot.hardware=virtio kwinput.touch=1 -- androidboot.selinux=permissive androidboot.serialno=unkernel',
+		cmdline: 'console=hvc0 rdinit=/init loglevel=7 printk.devkmsg=on androidboot.hardware=virtio kwinput.touch=1 -- androidboot.selinux=permissive androidboot.serialno=unkernel',
 		onOutput: bytes => { state.log = (state.log + consoleDecoder.decode(bytes, { stream: true })).slice(-60000); },
 		log: line => { state.log = (state.log + line + '\n').slice(-60000); },
 	});
@@ -257,7 +257,7 @@ ${state.android}dumpsys -t 2 activity activities || true
 ${state.android}dumpsys -t 2 window windows || true`);
 		} catch (inspectionError) { input = String(inspectionError); }
 	}
-	await publish({ ok: false, stage: state.stage, error: state.error, config, startupReadyMs, compiledVerification, benchmark, navigation, performance: performanceReport, elapsedMs: performance.now() - state.started, exit: state.exit, bootLog: bootLog?.slice(-8000), log: state.log.slice(-16000), input: input?.slice(0, 24000), gpu: state.vm?.gl?.stats.gpu, transport: state.desktop?.stats });
+	await publish({ ok: false, stage: state.stage, error: state.error, config, startupReadyMs, compiledVerification, benchmark, navigation, performance: performanceReport, elapsedMs: performance.now() - state.started, exit: state.exit, bootLog: bootLog?.slice(-8000), log: state.log.slice(state.android ? -16000 : -48000), input: input?.slice(0, 24000), gpu: state.vm?.gl?.stats.gpu, transport: state.desktop?.stats });
 	state.desktop?.dispose(); await state.vm?.stop();
 } finally {
 	clearInterval(heartbeat);
