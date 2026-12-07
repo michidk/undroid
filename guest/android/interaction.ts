@@ -27,7 +27,8 @@ export async function prepareAndroidInteraction({ exec, android, home }: {
 	await prepareAndroidSettings({ exec, android });
 	// Settings can expose its hierarchy before SystemUI publishes the navigation
 	// bar's input window. An early click then hits a Settings row at the same y.
-	await exec(`for i in $(seq 40); do
+	await exec(`deadline=$(( $(date +%s) + 90 ))
+while [ "$(date +%s)" -lt "$deadline" ]; do
 	${android}dumpsys input > /tmp/android-home-input-ready
 	${android}dumpsys window windows > /tmp/android-home-window-ready
 	if grep 'name=.*NavigationBar0' /tmp/android-home-input-ready | grep -Ev 'NOT_VISIBLE|NOT_TOUCHABLE' | grep -Fq 'touchableRegion=[' &&
@@ -35,7 +36,8 @@ export async function prepareAndroidInteraction({ exec, android, home }: {
 	   ${android}dumpsys -t 10 activity service com.android.systemui/.SystemUIService --list | grep -q 'Dump took'; then exit 0; fi
 	sleep .2
 done
-cat /tmp/android-home-input-ready /tmp/android-home-window-ready >&2
+grep -E 'NavigationBar|FocusedWindows|touchableRegion|inputConfig' /tmp/android-home-input-ready | head -40 >&2
+sed -n '/WindowStateAnimator.*NavigationBar/,/mForceSeamlesslyRotate/p' /tmp/android-home-window-ready | head -80 >&2
 echo 'Navigation bar is not ready to receive Home input' >&2; exit 1`);
 	const settingsMs = performance.now() - started;
 	const returning = performance.now();

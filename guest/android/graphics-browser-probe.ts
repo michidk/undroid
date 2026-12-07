@@ -241,7 +241,8 @@ cat /tmp/undroid-network-check >&2; exit 1`);
 		config, startupReadyMs, compiledVerification, benchmark, apk: { packageName: installed, path: fixturePath.trim() }, network: { https200: true, log: networkLog }, seedExported: parameters.get('exportSeed') === '1', preparedSeed: !!boot.seed, performance: performanceReport, guest: finalGuest, interaction, host: vm.gl?.status, gpu: vm.gl?.stats.gpu, transport: desktop.stats });
 	if (reporting) { state.desktop?.dispose(); await vm.stop(); }
 } catch (cause) {
-	state.error = String(cause); note(`Failed: ${String(cause)}`);
+	state.error = String(cause).slice(-16000); note('Failed: Android browser verification');
+	await publish({ stage: state.stage, error: state.error, command: state.command, guest: state.guest, gpu: state.vm?.gl?.stats.gpu });
 	try { await collectPerformance(); } catch (error) { performanceReport = { error: String(error) }; }
 	let input: string | undefined;
 	let bootLog: string | undefined;
