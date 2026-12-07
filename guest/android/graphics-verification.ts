@@ -3,7 +3,8 @@
 /** Verify the guest driver, independently of whether the browser uses a physical GPU. */
 export function verifyAndroidGraphics(output: string) {
 	const egl = output.match(/^UNDROID_EGL=(.*)$/m)?.[1]?.trim();
-	const gralloc = output.match(/^UNDROID_GRALLOC=(.*)$/m)?.[1]?.trim();
+	const selectedGralloc = output.match(/^UNDROID_GRALLOC=(.*)$/m)?.[1]?.trim();
+	const gralloc = selectedGralloc === '' ? 'default' : selectedGralloc;
 	const drm = output.match(/^UNDROID_DRM=(.*)$/m)?.[1]?.trim();
 	const gles = output.split('\n').find(line => /^\s*GLES:/.test(line))?.trim();
 	if (egl !== 'mesa' || !gralloc || !['gbm', 'minigbm_gbm_mesa', 'minigbm', 'default'].includes(gralloc)) {

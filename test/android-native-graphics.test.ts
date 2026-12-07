@@ -12,3 +12,11 @@ test('native default gralloc shim requires an actual virgl renderer and virtio D
 	assert.throws(() => verifyAndroidGraphics(output.replace('UNDROID_DRM=virtio_gpu\n', '')), /not virtio_gpu/);
 	assert.throws(() => verifyAndroidGraphics(output.replace('EGL=mesa', 'EGL=angle')), /Mesa\/GBM/);
 });
+
+
+test('an unset gralloc property selects the native default only with virgl and virtio DRM', () => {
+    assert.equal(verifyAndroidGraphics(output.replace('GRALLOC=default', 'GRALLOC=')).gralloc, 'default');
+    assert.throws(() => verifyAndroidGraphics(output.replace('UNDROID_GRALLOC=default\n', '')), /Mesa\/GBM/);
+    assert.throws(() => verifyAndroidGraphics(output.replace('GRALLOC=default', 'GRALLOC=').replace('virgl', 'llvmpipe')), /did not select virgl/);
+    assert.throws(() => verifyAndroidGraphics(output.replace('GRALLOC=default', 'GRALLOC=').replace('virtio_gpu', 'simpledrm')), /not virtio_gpu/);
+});

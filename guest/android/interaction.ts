@@ -57,5 +57,6 @@ export async function resolveAndroidHome({ exec, android }: AndroidCommands): Pr
 	const output = await exec(`${android}cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME`);
 	const component = output.trim().split('\n').at(-1) ?? '';
 	if (!/^[\w.]+\/[\w.$]+$/.test(component)) throw new Error('Android has no resolvable Home activity');
+	if (component.startsWith('com.android.settings/') && component.endsWith('FallbackHome')) throw new Error('Android stock launcher is not ready');
 	return component;
 }

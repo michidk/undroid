@@ -15,7 +15,7 @@ import { exportBrowserSeed } from './browser-seed.ts';
 import { parseNetworkSettings } from '../../pages/network.ts';
 import type { KernelHandle } from '../../js/web.ts';
 
-const state: { stage: string; started: number; log: string; error?: string; exit?: Pick<Awaited<KernelHandle['exited']>, 'code' | 'kind' | 'reason'>; vm?: KernelHandle; desktop?: Awaited<ReturnType<typeof createDirectDisplay>>; exec?: (command: string, input?: Uint8Array) => Promise<string>; android?: string } = {
+const state: { stage: string; started: number; log: string; error?: string; guest?: Awaited<ReturnType<typeof inspectAndroidGraphics>>; exit?: Pick<Awaited<KernelHandle['exited']>, 'code' | 'kind' | 'reason'>; vm?: KernelHandle; desktop?: Awaited<ReturnType<typeof createDirectDisplay>>; exec?: (command: string, input?: Uint8Array) => Promise<string>; android?: string } = {
 	stage: 'starting', started: performance.now(), log: '',
 };
 Object.assign(window, { androidGraphicsProbe: state });
@@ -144,9 +144,9 @@ if [ "$(nsenter -t "$child" -m -p /system/bin/getprop sys.boot_completed)" = 1 ]
 ${android}cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton
 ${android}cmd settings put secure navigation_mode 0
 ${android}am start -a android.intent.action.MAIN -c android.intent.category.HOME`);
+	const guest = state.guest = await inspectAndroidGraphics(command => exec(command), android);
 	const homeComponent = await resolveAndroidHome({ exec, android });
 	const homePackage = homeComponent.split('/')[0]!;
-	const guest = await inspectAndroidGraphics(command => exec(command), android);
 	for (let i = 0; ; i++) {
 		const scanout = vm.gl?.gpu?.scanout;
 		if (scanout && scanout.width === config.width && scanout.height === config.height && desktop.stats.frames) {
@@ -250,14 +250,23 @@ cat /tmp/undroid-network-check >&2; exit 1`);
 	}
 	if (state.exec && state.android && !signal.aborted) {
 		try {
-			input = await state.exec(`${state.android}cmd settings get secure navigation_mode
+			input = await state.exec(`${state.android}getprop sys.boot_completed
+${state.android}getprop init.svc.kwprovision
+${state.android}getprop sys.user.0.ce_available
+${state.android}cmd settings get global device_provisioned
+${state.android}cmd settings get secure user_setup_complete
+${state.android}cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.HOME || true
+${state.android}pm list packages | grep -E 'launcher|trebuchet' || true
+${state.android}dumpsys package com.android.launcher3 | grep -A8 'User 0:' || true
+${state.android}logcat -d -b crash -t 80 || true
+${state.android}cmd settings get secure navigation_mode
 ${state.android}cmd overlay list | grep navbar || true
 ${state.android}dumpsys -t 2 input || true
 ${state.android}dumpsys -t 2 activity activities || true
 ${state.android}dumpsys -t 2 window windows || true`);
 		} catch (inspectionError) { input = String(inspectionError); }
 	}
-	await publish({ ok: false, stage: state.stage, error: state.error, config, startupReadyMs, compiledVerification, benchmark, navigation, performance: performanceReport, elapsedMs: performance.now() - state.started, exit: state.exit, bootLog: bootLog?.slice(-8000), log: state.log.slice(state.android ? -16000 : -48000), input: input?.slice(0, 24000), gpu: state.vm?.gl?.stats.gpu, transport: state.desktop?.stats });
+	await publish({ ok: false, stage: state.stage, error: state.error, config, startupReadyMs, compiledVerification, benchmark, navigation, performance: performanceReport, elapsedMs: performance.now() - state.started, guest: state.guest, exit: state.exit, bootLog: bootLog?.slice(-8000), log: state.log.slice(state.android ? -16000 : -48000), input: input?.slice(0, 24000), gpu: state.vm?.gl?.stats.gpu, transport: state.desktop?.stats });
 	state.desktop?.dispose(); await state.vm?.stop();
 } finally {
 	clearInterval(heartbeat);

@@ -17,3 +17,8 @@ test('Home resolution rejects missing launchers and shell syntax', async () => {
 		await assert.rejects(resolveAndroidHome({ android: '', exec: async () => output }), /no resolvable Home/);
 	}
 });
+
+
+test('Settings FallbackHome is not accepted as a ready stock launcher', async () => {
+    await assert.rejects(resolveAndroidHome({ android: '', exec: async () => 'com.android.settings/.FallbackHome\n' }), /launcher is not ready/);
+});
