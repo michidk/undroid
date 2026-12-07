@@ -711,7 +711,7 @@ async function boot(): Promise<void> {
 		   nsenter -t "$child" -m -p /system/bin/dumpsys -t 5 activity ${homeComponent} > /tmp/android-launcher-ready &&
 		   grep -q 'View Hierarchy:' /tmp/android-launcher-ready &&
 		   ! grep -Eq 'FloatingIconView|FloatingWidgetView' /tmp/android-launcher-ready &&
-		   nsenter -t "$child" -m -p /system/bin/dumpsys window windows | sed -n '/WindowStateAnimator.*NavigationBar/,/mForceSeamlesslyRotate/p' | grep -q 'mDrawState=HAS_DRAWN' &&
+		   nsenter -t "$child" -m -p /system/bin/dumpsys window windows | sed -En '/WindowStateAnimator.*(NavigationBar|Taskbar)/,/mForceSeamlesslyRotate/p' | grep -q 'mDrawState=HAS_DRAWN' &&
 		   nsenter -t "$child" -m -p /system/bin/dumpsys -t 10 activity service com.android.systemui/.SystemUIService --list > /tmp/android-systemui-ready &&
 		   grep -q 'Dump took' /tmp/android-systemui-ready; then
 			exit 0

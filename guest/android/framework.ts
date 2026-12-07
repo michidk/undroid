@@ -177,7 +177,7 @@ for i in $(seq 120); do
 	   dumpsys -t 5 activity ${homeComponent} > /data/local/tmp/android-launcher-ready &&
 	   grep -q 'View Hierarchy:' /data/local/tmp/android-launcher-ready &&
 	   ! grep -Eq 'FloatingIconView|FloatingWidgetView' /data/local/tmp/android-launcher-ready &&
-	   dumpsys window windows | sed -n '/WindowStateAnimator.*NavigationBar/,/mForceSeamlesslyRotate/p' | grep -q 'mDrawState=HAS_DRAWN' &&
+	   dumpsys window windows | sed -En '/WindowStateAnimator.*(NavigationBar|Taskbar)/,/mForceSeamlesslyRotate/p' | grep -q 'mDrawState=HAS_DRAWN' &&
 	   dumpsys -t 10 activity service com.android.systemui/.SystemUIService --list > /data/local/tmp/android-systemui-ready &&
 	   grep -q 'Dump took' /data/local/tmp/android-systemui-ready; then
 		exit 0

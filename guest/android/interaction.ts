@@ -25,20 +25,22 @@ export async function prepareAndroidInteraction({ exec, android, home }: {
 }): Promise<{ settingsMs: number; homeMs: number }> {
 	const started = performance.now();
 	await prepareAndroidSettings({ exec, android });
-	// Settings can expose its hierarchy before SystemUI publishes the navigation
-	// bar's input window. An early click then hits a Settings row at the same y.
+	// Android 17 Quickstep owns the navigation window as Taskbar.
+	// Wait for its drawn input window before a click can reach Home.
 	await exec(`deadline=$(( $(date +%s) + 90 ))
 while [ "$(date +%s)" -lt "$deadline" ]; do
 	${android}dumpsys input > /tmp/android-home-input-ready
 	${android}dumpsys window windows > /tmp/android-home-window-ready
-	if grep 'name=.*NavigationBar0' /tmp/android-home-input-ready | grep -Ev 'NOT_VISIBLE|NOT_TOUCHABLE' | grep -Fq 'touchableRegion=[' &&
-	   sed -n '/WindowStateAnimator.*NavigationBar/,/mForceSeamlesslyRotate/p' /tmp/android-home-window-ready | grep -q 'mDrawState=HAS_DRAWN' &&
+	if grep -E 'name=.*(NavigationBar[0-9]*|Taskbar)(,| |$)' /tmp/android-home-input-ready | grep -Ev 'NOT_VISIBLE|NOT_TOUCHABLE' | grep -Fq 'touchableRegion=[' &&
+	   sed -En '/WindowStateAnimator.*(NavigationBar|Taskbar)/,/mForceSeamlesslyRotate/p' /tmp/android-home-window-ready | grep -q 'mDrawState=HAS_DRAWN' &&
 	   ${android}dumpsys -t 10 activity service com.android.systemui/.SystemUIService --list | grep -q 'Dump took'; then exit 0; fi
 	sleep .2
 done
 grep -E 'NavigationBar|FocusedWindows|touchableRegion|inputConfig' /tmp/android-home-input-ready | head -40 >&2
-sed -n '/WindowStateAnimator.*NavigationBar/,/mForceSeamlesslyRotate/p' /tmp/android-home-window-ready | head -80 >&2
+sed -En '/WindowStateAnimator.*(NavigationBar|Taskbar)/,/mForceSeamlesslyRotate/p' /tmp/android-home-window-ready | head -80 >&2
 echo 'Navigation bar is not ready to receive Home input' >&2; exit 1`);
+	// Late provisioning may have brought Home forward while navigation prepared.
+	await prepareAndroidSettings({ exec, android });
 	const settingsMs = performance.now() - started;
 	const returning = performance.now();
 	const component = await resolveAndroidHome({ exec, android });

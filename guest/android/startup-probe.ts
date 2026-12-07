@@ -82,7 +82,7 @@ ${android}dumpsys input | sed -n '/^  FocusedWindows:/,/^  FocusRequests:/p' | g
 ${android}dumpsys -t 10 activity ${homeComponent} > /tmp/android-launcher-ready &&
 grep -q 'View Hierarchy:' /tmp/android-launcher-ready &&
 ! grep -Eq 'FloatingIconView|FloatingWidgetView' /tmp/android-launcher-ready &&
-${android}dumpsys window windows | sed -n '/WindowStateAnimator.*NavigationBar/,/mForceSeamlesslyRotate/p' | grep -q 'mDrawState=HAS_DRAWN' &&
+${android}dumpsys window windows | sed -En '/WindowStateAnimator.*(NavigationBar|Taskbar)/,/mForceSeamlesslyRotate/p' | grep -q 'mDrawState=HAS_DRAWN' &&
 ${android}dumpsys -t 10 activity service com.android.systemui/.SystemUIService --list > /tmp/android-systemui-ready &&
 grep -q 'Dump took' /tmp/android-systemui-ready && exit 0
 sleep 1
@@ -133,7 +133,7 @@ cat /tmp/android-systemui-ready; exit 1`);
 	await exec(`${android}dumpsys -t 120 activity top | grep -q 'View Hierarchy:'`);
 	console.log(`Settings pointer click drew in ${(settingsClickMs / 1000).toFixed(2)}s after HTTP restore`);
 
-	await exec(`for i in $(seq 60); do ${android}dumpsys window windows | sed -n '/WindowStateAnimator.*NavigationBar/,/mForceSeamlesslyRotate/p' | grep -q 'mDrawState=HAS_DRAWN' && exit 0; sleep 1; done; exit 1`);
+	await exec(`for i in $(seq 60); do ${android}dumpsys window windows | sed -En '/WindowStateAnimator.*(NavigationBar|Taskbar)/,/mForceSeamlesslyRotate/p' | grep -q 'mDrawState=HAS_DRAWN' && exit 0; sleep 1; done; exit 1`);
 	home();
 	await exec(`for i in $(seq 90); do ${android}dumpsys activity activities | grep topResumedActivity | grep -Fq '${homePackage}/' && exit 0; sleep 1; done; exit 1`);
 	await homeReady();
