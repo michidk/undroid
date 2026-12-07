@@ -15,6 +15,11 @@ for (const cpus of androidCpuCounts) {
 		const run = await vm.exec('/bin/sh', ['-ec', `
 cat /sys/devices/system/cpu/online
 cat /proc/meminfo | head -3
+# Android init must make the first unified hierarchy mount with its own options.
+mount -t cgroup2 -o nosuid,nodev,noexec,memory_recursiveprot cgroup2 /sys/fs/cgroup
+mkdir -p /sys/fs/cgroup/system/uid_0
+rmdir /sys/fs/cgroup/system/uid_0 /sys/fs/cgroup/system
+umount /sys/fs/cgroup
 grep binder /proc/filesystems
 mkdir /tmp/binder-test
 mount -t binder binder /tmp/binder-test
@@ -30,7 +35,7 @@ cat /proc/stat
 		const online = run.stdout.trim().split('\n')[0];
 		if (online !== (cpus === 1 ? '0' : `0-${cpus - 1}`) || vm.stats().cpus !== cpus) throw new Error(`Expected ${cpus} online CPUs, got ${online}`);
 		results.push({ cpus, online, output: run.stdout, stats: vm.stats() });
-		console.log(`${cpus} CPU kernel boot, Binder mount and concurrent shell checks passed`);
+		console.log(`${cpus} CPU kernel boot, Android cgroup/Binder mounts and concurrent shell checks passed`);
 	} finally { await vm.stop(); }
 }
 await writeFile(process.env.ANDROID_REPORT ?? 'vendor/android/multicore-smoke.json', JSON.stringify(results, null, 2));
