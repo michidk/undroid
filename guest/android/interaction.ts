@@ -39,13 +39,23 @@ cat /tmp/android-home-input-ready /tmp/android-home-window-ready >&2
 echo 'Navigation bar is not ready to receive Home input' >&2; exit 1`);
 	const settingsMs = performance.now() - started;
 	const returning = performance.now();
+	const component = await resolveAndroidHome({ exec, android });
+	const homePackage = component.split('/')[0]!;
 	await home();
 	await exec(`for i in $(seq 30); do
-	if ${android}dumpsys activity activities | grep -q 'topResumedActivity.*com.android.launcher3/' &&
-	   ${android}dumpsys input | sed -n '/^  FocusedWindows:/,/^  FocusRequests:/p' | grep -q 'com.android.launcher3/' &&
-	   ${android}dumpsys -t 5 activity com.android.launcher3/.uioverrides.QuickstepLauncher | grep -q 'View Hierarchy:'; then exit 0; fi
+	if ${android}dumpsys activity activities | grep 'topResumedActivity' | grep -Fq '${homePackage}/' &&
+	   ${android}dumpsys input | sed -n '/^  FocusedWindows:/,/^  FocusRequests:/p' | grep -Fq '${homePackage}/' &&
+	   ${android}dumpsys -t 5 activity ${component} | grep -q 'View Hierarchy:'; then exit 0; fi
 	sleep .1
 done
 echo 'Android did not respond to the navigation-bar Home click' >&2; exit 1`);
 	return { settingsMs, homeMs: performance.now() - returning };
+}
+
+/** Resolve the image's launcher rather than assuming a release-specific class name. */
+export async function resolveAndroidHome({ exec, android }: AndroidCommands): Promise<string> {
+	const output = await exec(`${android}cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME`);
+	const component = output.trim().split('\n').at(-1) ?? '';
+	if (!/^[\w.]+\/[\w.$]+$/.test(component)) throw new Error('Android has no resolvable Home activity');
+	return component;
 }

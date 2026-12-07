@@ -4,7 +4,7 @@ import type { KernelHandle } from '../../js/web.ts';
 
 export const MAX_COMPILED_DATA_BYTES = 64 * 1024 * 1024;
 const paths = ['Settings', 'TrebuchetQuickStep', 'SystemUI'].flatMap(apk => ['dex', 'vdex'].map(extension =>
-	`dalvik-cache/arm64/system@system_ext@priv-app@${apk}@${apk}.apk@classes.${extension}`));
+	`dalvik-cache/arm64/system_ext@priv-app@${apk}@${apk}.apk@classes.${extension}`));
 paths.push('local/tmp/unkernel-compiled-v2');
 const sha256 = async (data: ArrayBuffer) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data)), byte => byte.toString(16).padStart(2, '0')).join('');
 

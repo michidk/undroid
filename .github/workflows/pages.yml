@@ -23,7 +23,7 @@ jobs:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
       - run: bun run typecheck && bun run check:pages
-      - run: bun test test/android-compiled-data.test.ts test/android-home-input.test.ts test/android-launch-settings.test.ts test/android-environment.test.ts test/android-diagnostics.test.ts test/android-performance-diagnostics.test.ts test/gl-gpu.test.ts test/android-graphics.test.ts test/android-pointer.test.mjs test/android-ui.test.tsx test/android-boot-eta.test.ts test/android-performance.test.ts test/android-startup.test.ts test/android-seed.test.ts test/android-checkpoint.test.ts test/android-boot-assets.test.ts test/android-asset-cache.test.ts test/android-network-settings.test.ts test/android-apk.test.ts
+      - run: bun test ./test/android-compiled-data.test.ts ./test/android-home-input.test.ts ./test/android-launch-settings.test.ts ./test/android-environment.test.ts ./test/android-diagnostics.test.ts ./test/android-performance-diagnostics.test.ts ./test/gl-gpu.test.ts ./test/android-graphics.test.ts ./test/android-direct-display.test.mjs ./test/android-ui.test.tsx ./test/android-boot-eta.test.ts ./test/android-performance.test.ts ./test/android-startup.test.ts ./test/android-seed.test.ts ./test/android-checkpoint.test.ts ./test/android-boot-assets.test.ts ./test/android-asset-cache.test.ts ./test/android-network-settings.test.ts ./test/android-apk.test.ts ./test/android-browser-seed.test.ts ./test/android-kernel-imports.test.ts ./test/android-native-graphics.test.ts ./test/android-display.test.ts ./test/android-interaction.test.ts ./test/android-touch-input.test.ts
   cpu-checks:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -48,7 +48,8 @@ jobs:
     timeout-minutes: 100
     runs-on: ubuntu-latest
     env:
-      ANDROID_CPUS: '2'
+      ANDROID_GRAPHICS_CPUS: '2'
+      ANDROID_WISP: wss://wisp.mercurywork.shop/
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -85,75 +86,38 @@ jobs:
           name: android-browser-images
           path: vendor/android/web
       - uses: actions/cache@v4
-        id: startup
+        id: prepared
         with:
           path: |
             vendor/android/web/data.tar.gz
             vendor/android/web/seed.json
-            vendor/android/startup/startup.zst
-            vendor/android/startup/startup.json
-          key: android-startup-v1-${{ runner.os }}-${{ hashFiles('vendor/android/custom-kernel/bundle/unkernel.wasm', 'vendor/android/web/images.json', 'vendor/android/launcher/home.apk', 'guest/android/**', 'js/**', 'bun.lock', 'patches/**', 'scripts/pack-android-startup.ts', '.github/workflows/pages.yml') }}
+          key: android-virtio-browser-seed-v2-${{ runner.os }}-${{ hashFiles('vendor/android/custom-kernel/bundle/unkernel.wasm', 'vendor/android/web/images.json', 'vendor/android/launcher/home.apk', 'guest/android/**', 'js/**', 'bun.lock', 'patches/**', 'scripts/test-android-graphics.ts', 'scripts/android-seed-upload.ts', '.github/workflows/pages.yml') }}
       - run: bun run build:pages
-        if: steps.startup.outputs.cache-hit != 'true'
+        if: steps.prepared.outputs.cache-hit != 'true'
         env:
           ANDROID_ALLOW_COLD_BOOT: '1'
           ANDROID_KERNEL: ${{ github.workspace }}/vendor/android/custom-kernel/bundle/unkernel.wasm
           UNKERNEL_BUNDLE: ${{ github.workspace }}/vendor/android/custom-kernel/bundle/unkernel.wasm
-      - name: Prepare Android first-run data
-        if: steps.startup.outputs.cache-hit != 'true'
-        run: bun run test:pages
+      - name: Verify cold Android in Chromium and export prepared data
+        if: steps.prepared.outputs.cache-hit != 'true'
+        run: bun run test:android-graphics
         env:
           ANDROID_EXPORT_SEED: ${{ github.workspace }}/vendor/android/web
           ANDROID_REPORTS: ${{ github.workspace }}/vendor/android/framework-reports/cold
-      - name: Build with verified prepared data
-        if: steps.startup.outputs.cache-hit != 'true'
+      - name: Package verified prepared Android
         run: bun run build:pages
         env:
           ANDROID_REQUIRE_SEED: '1'
           ANDROID_KERNEL: ${{ github.workspace }}/vendor/android/custom-kernel/bundle/unkernel.wasm
           UNKERNEL_BUNDLE: ${{ github.workspace }}/vendor/android/custom-kernel/bundle/unkernel.wasm
-      - name: Verify prepared boot, launcher pixels and pointer input
-        if: steps.startup.outputs.cache-hit != 'true'
-        run: bun run test:pages
-        env:
-          ANDROID_DATA_SEED: ${{ github.workspace }}/vendor/android/web
-          ANDROID_REPORTS: ${{ github.workspace }}/vendor/android/framework-reports/prepared
-      - name: Capture and verify prebooted Android
-        if: steps.startup.outputs.cache-hit != 'true'
-        run: timeout 1800 node guest/android/checkpoint-probe.ts
-        env:
-          ANDROID_DATA_SEED: ${{ github.workspace }}/vendor/android/web
-          ANDROID_EXPORT_CHECKPOINT: ${{ github.workspace }}/vendor/android/startup-source
-          ANDROID_WISP: wss://wisp.mercurywork.shop/
-      - name: Compress prebooted Android for Pages
-        if: steps.startup.outputs.cache-hit != 'true'
-        run: bun scripts/pack-android-startup.ts
-        env:
-          ANDROID_STARTUP_SOURCE: ${{ github.workspace }}/vendor/android/startup-source
-          ANDROID_STARTUP: ${{ github.workspace }}/vendor/android/startup
-      - name: Package prebooted startup
-        run: bun run build:pages
-        env:
-          ANDROID_REQUIRE_SEED: '1'
-          ANDROID_STARTUP: ${{ github.workspace }}/vendor/android/startup
-          ANDROID_KERNEL: ${{ github.workspace }}/vendor/android/custom-kernel/bundle/unkernel.wasm
-          UNKERNEL_BUNDLE: ${{ github.workspace }}/vendor/android/custom-kernel/bundle/unkernel.wasm
-      - name: Verify prebooted HTTP startup and Android internet input
-        run: |
-          PORT=3000 bun scripts/serve-pages.ts > /tmp/android-http.log 2>&1 &
-          server=$!
-          trap 'kill "$server"' EXIT
-          for _ in $(seq 30); do
-            if curl --fail --silent http://127.0.0.1:3000/android/boot.json > /dev/null; then break; fi
-            sleep 1
-          done
-          curl --fail --silent http://127.0.0.1:3000/android/boot.json > /dev/null
-          ANDROID_ETA_REPORT=/tmp/android-startup-eta.json ANDROID_STARTUP_TIMEOUT_MS=280000 ANDROID_STARTUP_ORIGIN=http://127.0.0.1:3000/ timeout 300 node guest/android/startup-probe.ts
-      - name: Verify compiled app cache in browser storage
-        run: bun run test:android-compiled-cache
-      - name: Verify Android WebGL compositor and real input
+      - name: Verify packaged Android HTTP assets in Chromium
         timeout-minutes: 17
         run: bun run test:android-graphics
+        env:
+          ANDROID_REQUIRE_SEED: '1'
+          ANDROID_REPORTS: ${{ github.workspace }}/vendor/android/graphics-check/packaged
+      - name: Verify compiled app cache in browser storage
+        run: bun run test:android-compiled-cache
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -165,17 +129,6 @@ jobs:
         with:
           name: android-pages-boot-reports
           path: vendor/android/framework-reports
-          if-no-files-found: warn
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: android-http-reports
-          path: |
-            /tmp/android-http.log
-            /tmp/android-startup-*.json
-            /tmp/android-startup-*.png
-            /tmp/android-checkpoint-*.json
-            /tmp/android-checkpoint-*.png
           if-no-files-found: warn
       - name: Record published revision
         run: |
@@ -213,7 +166,7 @@ jobs:
                python3 -c 'import json, os, sys; sys.exit(json.load(open(sys.argv[1])).get("commit") != os.environ["EXPECTED_SHA"])' "$RUNNER_TEMP/undroid-deployment.json"; then
               curl --fail --silent --show-error --max-time 20 "$PAGE_URL" -o "$RUNNER_TEMP/undroid-index.html"
               grep -q '<title>Undroid' "$RUNNER_TEMP/undroid-index.html"
-              for asset in main.js style.css coi-serviceworker.js android/boot.json android/home.apk runtime/web.mjs runtime/unkernel.wasm wland.wasm; do
+              for asset in main.js style.css coi-serviceworker.js android/boot.json android/home.apk runtime/web.mjs runtime/unkernel.wasm; do
                 curl --fail --silent --show-error --head --max-time 20 "${PAGE_URL}${asset}" -o /dev/null
               done
               exit 0

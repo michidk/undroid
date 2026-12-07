@@ -1064,6 +1064,11 @@ export class Kernel {
 				k.u8()[Number(buf) + n] = 0;
 			},
 			wasm_driver_console_size: (): number => k.consoleSize,
+			// Newer kernels probe these devices even when this host does not offer them.
+			wasm_driver_camera_init: (): bigint => -19n,
+			wasm_driver_serial_init: (): number => -19,
+			wasm_driver_bt_init: (): number => -19,
+			wasm_driver_usb_init: (): number => -19,
 			// SMP (CONFIG_SMP kernels import these).
 			wasm_init_flag(): bigint {
 				const flag = k.exports?.__wasm_init_memory_flag;

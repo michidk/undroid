@@ -1,20 +1,21 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Michael Lohr <michael@lohr.dev>
 // Real Android graphics verification and opt-in interaction benchmark.
-import { createWland, createStreamLink } from 'wland/client';
-import { androidGpuSource, androidGpuRelayFlags, webglAndroidRuntime } from '../../pages/graphics.ts';
+import { createDirectDisplay } from '../../pages/direct-display.ts';
 import { parseThreadCounters, threadCounterDelta, threadCounterCommand } from './performance-diagnostics.ts';
 import { benchmarkAndroidBrowser } from './browser-benchmark.ts';
 import { androidPerformance, performanceRuntime, compileAndroidApps } from './performance.ts';
 import { applyCompiledData, exportCompiledData, saveCompiledData, loadCompiledData } from './compiled-data.ts';
 import { clickAndroidHome } from './home-input.ts';
-import { prepareAndroidInteraction } from './interaction.ts';
+import { prepareAndroidInteraction, resolveAndroidHome } from './interaction.ts';
 import { inspectAndroidGraphics } from './graphics-verification.ts';
-import { nativeAndroidCursor } from '../../pages/cursor.ts';
 import { parseBootAssets, verifySeed } from '../../pages/boot-assets.ts';
+import { installLocalApk } from './apk.ts';
+import { exportBrowserSeed } from './browser-seed.ts';
+import { parseNetworkSettings } from '../../pages/network.ts';
 import type { KernelHandle } from '../../js/web.ts';
 
-const state: { stage: string; started: number; log: string; error?: string; vm?: KernelHandle; desktop?: Awaited<ReturnType<typeof createWland>>; exec?: (command: string, input?: Uint8Array) => Promise<string>; android?: string; bridge?: ReturnType<typeof androidGpuSource> } = {
+const state: { stage: string; started: number; log: string; error?: string; vm?: KernelHandle; desktop?: Awaited<ReturnType<typeof createDirectDisplay>>; exec?: (command: string, input?: Uint8Array) => Promise<string>; android?: string } = {
 	stage: 'starting', started: performance.now(), log: '',
 };
 Object.assign(window, { androidGraphicsProbe: state });
@@ -47,7 +48,7 @@ const observer = profiling && PerformanceObserver.supportedEntryTypes.includes('
 	for (const entry of list.getEntries()) { longTasks.count++; longTasks.totalMs += entry.duration; longTasks.maxMs = Math.max(longTasks.maxMs, entry.duration); }
 }) : undefined;
 if (profiling) { animationFrame = requestAnimationFrame(sampleFrame); observer?.observe({ type: 'longtask' }); }
-let beforeTransport: ReturnType<typeof androidGpuSource>['stats'] | undefined;
+let beforeTransport: { frames: number; pointerEvents: number; keyEvents: number } | undefined;
 const collectPerformance = async () => {
 	if (!profiling || !beforeCounters || !state.exec || !state.vm) return;
 	const counters = await state.exec(threadCounterCommand);
@@ -55,7 +56,7 @@ const collectPerformance = async () => {
 	const files = profile?.files.map(file => ({ path: file.path, insnSamples: file.insnSamples - (beforeProfile?.files.find(previous => previous.path === file.path)?.insnSamples ?? 0) }))
 		.filter(file => file.insnSamples > 0).sort((a, b) => b.insnSamples - a.insnSamples).slice(0, 20);
 	const frames = [...frameIntervals].sort((a, b) => a - b);
-	performanceReport = { browser: { samples: frames.length, medianFrameIntervalMs: frames[Math.floor(frames.length / 2)], p95FrameIntervalMs: frames[Math.floor(frames.length * .95)], longTasks }, beforeTransport, afterTransport: state.bridge?.stats, intervalMs: performance.now() - interactionStarted, beforeStats, afterStats: state.vm.stats(),
+	performanceReport = { browser: { samples: frames.length, medianFrameIntervalMs: frames[Math.floor(frames.length / 2)], p95FrameIntervalMs: frames[Math.floor(frames.length * .95)], longTasks }, beforeTransport, afterTransport: state.desktop?.stats, intervalMs: performance.now() - interactionStarted, beforeStats, afterStats: state.vm.stats(),
 		threads: threadCounterDelta(beforeCounters, parseThreadCounters(counters)),
 		pressure: counters.split('\n').filter(line => !line.startsWith('/proc/')).join('\n'),
 		timeSampling: profile?.timeSampling, instructionFiles: files,
@@ -76,17 +77,20 @@ const heartbeat = reporting ? setInterval(() => {
 }, 30000) : undefined;
 const signal = AbortSignal.timeout(900000);
 const graphics = new URLSearchParams(location.search).get('graphics') ?? 'gbm';
-if (graphics !== 'gbm' && graphics !== 'virpipe') throw new Error('Unknown graphics experiment');
+if (graphics !== 'gbm') throw new Error('Unknown graphics experiment');
 const base = new URL('/', location.href);
 const asset = (path: string) => new URL(path, base).href;
 try {
 	const sdk: typeof import('../../js/web.ts') = await import(/* @vite-ignore */ asset('runtime/web.mjs'));
 	const boot = parseBootAssets(await (await fetch(asset('android/boot.json'))).json());
+	const network = parseNetworkSettings('wisp', parameters.get('wisp') ?? '', true);
+	if (network.mode !== 'wisp') throw new Error('Browser verification requires WISP');
 	const vm = state.vm = await sdk.createKernel({
 		kernel: asset('runtime/unkernel.wasm'), worker: true, memoryMiB: 2048, memoryFallbackMiB: [], cpus: config.cpus,
-		gl: { eager: true }, profile: profiling ? { hz: 0, insns: 1000000 } : undefined, gpu: true, display: { width: 360, height: 640 }, signal,
-		disks: ['system', 'vendor'].map(name => ({ kind: 'http', url: asset(`android/${name}.erofs`), readOnly: true })),
-		cmdline: 'console=hvc0 rdinit=/init loglevel=3 androidboot.hardware=waydroid androidboot.selinux=permissive androidboot.serialno=unkernel',
+		net: { kind: 'net', backend: { kind: 'wisp', servers: network.servers } },
+		gl: { eager: true }, profile: profiling ? { hz: 0, insns: 1000000 } : undefined, gpu: true, display: { width: config.width, height: config.height }, signal,
+		disks: ['system'].map(name => ({ kind: 'http', url: asset(`android/${name}.erofs`), readOnly: true })),
+		cmdline: 'console=hvc0 rdinit=/init loglevel=3 androidboot.hardware=virtio kwinput.touch=1 -- androidboot.selinux=permissive androidboot.serialno=unkernel',
 		log: line => { state.log = (state.log + line + '\n').slice(-60000); },
 	});
 	const exec = async (command: string, input?: Uint8Array) => {
@@ -99,8 +103,8 @@ try {
 	note(`Configuring Mesa ${graphics} against browser WebGL`);
 	await vm.gl?.ready;
 	const runtime = performanceRuntime(await (await fetch(asset('android/runtime.sh'))).text(), config);
-	await exec(graphics === 'gbm' ? webglAndroidRuntime(runtime) : runtime.replace('ro.hardware.egl=angle', 'ro.hardware.egl=mesa'));
-	await exec('cat > /android/system/app/BrowserHome/BrowserHome.apk; chmod 644 /android/system/app/BrowserHome/BrowserHome.apk', new Uint8Array(await (await fetch(asset('android/home.apk'))).arrayBuffer()));
+	await exec(runtime);
+	await exec('mkdir -p /android/system/app/BrowserHome; cat > /android/system/app/BrowserHome/BrowserHome.apk; chmod 644 /android/system/app/BrowserHome/BrowserHome.apk', new Uint8Array(await (await fetch(asset('android/home.apk'))).arrayBuffer()));
 	if (boot.seed) {
 		const data = new Uint8Array(await (await fetch(asset('android/data.tar.gz'))).arrayBuffer());
 		await verifySeed(data, boot.seed);
@@ -109,7 +113,7 @@ try {
 	if (parameters.get('compiled') === '1') {
 		const manifest: unknown = await (await fetch(asset('__compiled/seed.json'))).json();
 		if (!manifest || typeof manifest !== 'object' || !('identity' in manifest) || manifest.identity !== boot.identity) throw new Error('Compiled app data belongs to another build');
-		const parsed = parseBootAssets({ version: 1, identity: boot.identity, maxCpus: boot.maxCpus, seed: manifest });
+		const parsed = parseBootAssets({ version: 2, identity: boot.identity, maxCpus: boot.maxCpus, seed: manifest });
 		if (!parsed.seed) throw new Error('Invalid compiled-data manifest');
 		const data = new Uint8Array(await (await fetch(asset('__compiled/data.tar.gz'))).arrayBuffer());
 		await verifySeed(data, parsed.seed);
@@ -118,34 +122,11 @@ try {
 		if (!cached) throw new Error('Compiled app cache did not survive its storage round trip');
 		await applyCompiledData(vm, cached, signal);
 	}
-	await exec('chmod 666 /dev/dri/card0');
-	if (graphics === 'virpipe') {
-		await exec(`mkdir -p /android/run/unkernel-virgl; mount --bind /tmp /android/run/unkernel-virgl; chmod 666 /tmp/.virgl_test
-for exe in /system/bin/surfaceflinger /system/bin/app_process64 /vendor/bin/hw/android.hardware.graphics.composer@2.1-service; do
-    mv "/android$exe" "/android$exe.unkernel-real"
-    cat > "/android$exe" <<EOF
-#!/system/bin/sh
-export GALLIUM_DRIVER=virpipe
-export LIBGL_ALWAYS_SOFTWARE=1
-export MESA_ANDROID_NO_KMS_SWRAST=1
-export VTEST_SOCKET_NAME=/run/unkernel-virgl/.virgl_test
-exec "$exe.unkernel-real" "\\$@"
-EOF
-    chmod 755 "/android$exe"
-done`);
-	}
-	const listener = vm.vsock!.listen(1023);
-	const renderer = vm.gl?.gpu;
-	if (!renderer) throw new Error('WebGL virtual GPU is unavailable');
-	const bridge = androidGpuSource(renderer);
-	Object.assign(state, { bridge, exec });
-	const cursor = nativeAndroidCursor(container);
-	state.desktop = await createWland({ gpu: bridge.source, onEvent(event) { bridge.onEvent(event); cursor(event); }, container, link: createStreamLink(listener), wasm: new URL(asset('wland.wasm')), scale: 1, webgl: 'never', shortcuts: false });
-	await exec('mkdir -p /android/run/wayland; chmod 777 /android/run/wayland; cat > /android/system/bin/unkernel-wlandr; chmod 755 /android/system/bin/unkernel-wlandr', new Uint8Array(await (await fetch(asset('android/wlandr'))).arrayBuffer()));
-	await exec(`XDG_RUNTIME_DIR=/android/run/wayland setsid /android/system/bin/unkernel-wlandr --link vsock:2:1023 --buffers copy ${androidGpuRelayFlags} --display wayland-0 --xwayland off </dev/null >/tmp/relay.log 2>&1 &`);
-	await exec('for i in $(seq 100); do [ ! -S /android/run/wayland/wayland-0 ] || { chmod 777 /android/run/wayland/wayland-0; exit 0; }; sleep .1; done; exit 1');
+	if (!vm.gl?.gpu) throw new Error('WebGL virtual GPU is unavailable');
+	Object.assign(state, { exec });
+	const desktop = state.desktop = createDirectDisplay(vm, container, config.width, config.height);
 	await exec('cat > /tmp/start-android', new Uint8Array(await (await fetch(asset('android/start-init.sh'))).arrayBuffer()));
-	await exec('XDG_RUNTIME_DIR=/run/wayland WAYLAND_DISPLAY=wayland-0 setsid /bin/unshare -m -p -f --mount-proc=/android/proc /bin/sh /tmp/start-android </dev/null >/tmp/android-init.log 2>&1 & echo $! > /tmp/android-init-parent');
+	await exec('setsid /bin/unshare -m -p -f --mount-proc=/android/proc /bin/sh /tmp/start-android </dev/null >/tmp/android-init.log 2>&1 & echo $! > /tmp/android-init-parent');
 	note(`Booting Android with Mesa ${graphics}`);
 	const parent = (await exec('cat /tmp/android-init-parent')).trim();
 	if (!/^[1-9][0-9]*$/.test(parent)) throw new Error('Invalid init parent');
@@ -159,16 +140,27 @@ if [ "$(nsenter -t "$child" -m -p /system/bin/getprop sys.boot_completed)" = 1 ]
 	await exec(`for setting in window_animation_scale transition_animation_scale animator_duration_scale; do ${android}cmd settings put global \"$setting\" 0; done
 ${android}cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton
 ${android}cmd settings put secure navigation_mode 0
-${android}cmd package set-home-activity --user 0 com.android.launcher3/.uioverrides.QuickstepLauncher
 ${android}am start -a android.intent.action.MAIN -c android.intent.category.HOME`);
+	const homeComponent = await resolveAndroidHome({ exec, android });
+	const homePackage = homeComponent.split('/')[0]!;
 	const guest = await inspectAndroidGraphics(command => exec(command), android);
-	if (!bridge.stats.fullFrames) throw new Error('Android booted without presenting a full GPU frame');
+	for (let i = 0; ; i++) {
+		const scanout = vm.gl?.gpu?.scanout;
+		if (scanout && scanout.width === config.width && scanout.height === config.height && desktop.stats.frames) {
+			const pixels = desktop.canvas.getContext('2d')?.getImageData(0, 0, config.width, config.height).data;
+			let visible = 0;
+			if (pixels) for (let p = 0; p < pixels.length; p += 4) if (pixels[p]! > 16 || pixels[p + 1]! > 16 || pixels[p + 2]! > 16) visible++;
+			if (visible >= 5000) break;
+		}
+		if (i >= 120) throw new Error('Android booted without presenting a full GPU frame');
+		await new Promise(resolve => setTimeout(resolve, 500));
+	}
 	if (vm.gl?.stats.gpu?.errors || vm.gl?.stats.gpu?.glErrors) throw new Error('Host GPU reported rendering errors');
 	if (profiling) {
 		beforeCounters = parseThreadCounters(await exec(threadCounterCommand));
 		beforeProfile = await vm.profile();
 		beforeStats = vm.stats();
-		beforeTransport = { ...bridge.stats };
+		beforeTransport = { ...desktop.stats };
 		frameIntervals.length = 0; previousFrame = 0;
 		longTasks = { count: 0, totalMs: 0, maxMs: 0 };
 		interactionStarted = performance.now();
@@ -177,17 +169,13 @@ ${android}am start -a android.intent.action.MAIN -c android.intent.category.HOME
 	const interaction = await prepareAndroidInteraction({
 		exec: command => exec(command), android: `nsenter -t ${namespace} -m -p /system/bin/`,
 		home: async () => {
-			navigation = { windows: state.desktop?.view.windows().map(window => ({ key: window.key, title: window.title, appId: window.appId, geometry: window.element.getBoundingClientRect().toJSON() })), input: await exec(`${android}dumpsys input | head -220`) };
+			navigation = { display: desktop.canvas.getBoundingClientRect().toJSON(), input: await exec(`${android}dumpsys input | head -220`) };
 			await publish({ stage: 'Home input diagnostics', navigation });
-			const window = state.desktop?.windows().find(item => !item.minimized);
-			const ids = window?.key.match(/^c(\d+)s(\d+)$/);
-			if (!state.desktop || !ids) throw new Error('Android input surface is unavailable');
-			const conn = Number(ids[1]), surface = Number(ids[2]);
-			state.desktop.input.focus(conn, surface);
-			clickAndroidHome({ engine: state.desktop.engine, conn, surface, width: 360, height: 640 });
+			if (!vm.evdev) throw new Error('Native Android input is unavailable');
+			clickAndroidHome({ evdev: vm.evdev, height: config.height, density: config.density });
 		},
 	});
-	Object.assign(state, { guest, interaction, host: vm.gl?.status, transport: bridge.stats });
+	Object.assign(state, { guest, interaction, host: vm.gl?.status, transport: desktop.stats });
 	startupReadyMs = performance.now() - state.started;
 	if (parameters.get('compiled') === '1') {
 		note('Verifying cached compiled apps and their export');
@@ -196,19 +184,55 @@ ${android}am start -a android.intent.action.MAIN -c android.intent.category.HOME
 		await saveCompiledData(boot.identity, exported);
 		if (!(await loadCompiledData(boot.identity))) throw new Error('Verified compiled app export was not retained');
 		compiledVerification = [];
-		for (const [name, apk] of [['com.android.settings', 'Settings'], ['com.android.launcher3', 'TrebuchetQuickStep'], ['com.android.systemui', 'SystemUI']]) {
+		for (const name of ['com.android.settings', homePackage, 'com.android.systemui']) {
 			const output = await exec(`${android}dumpsys package ${name}; for pid in $(${android}pidof ${name}); do ${android}cat /proc/$pid/maps; done`);
-			if (!output.includes('[status=speed]') || !new RegExp(`r-xp [^\\n]*/data/dalvik-cache/arm64/[^\\n]*@${apk}\\.apk@classes\\.dex`).test(output)) throw new Error(`Cold WebGL did not load compiled code for ${name}`);
+			if (!output.includes('[status=speed]') || !/r-xp [^\n]*\/data\/dalvik-cache\/arm64\/[^\n]*@classes\.dex/.test(output)) throw new Error(`Cold WebGL did not load compiled code for ${name}`);
 			compiledVerification.push(name!);
 		}
 	}
-	if (trials) benchmark = await benchmarkAndroidBrowser({ exec, android, desktop: state.desktop, bridge, signal, trials, note });
+	if (trials) benchmark = await benchmarkAndroidBrowser({ exec, android, vm, canvas: desktop.canvas, signal, trials, note });
+	note('Verifying local APK installation and Android HTTPS through WISP');
+	const homePixels = (await vm.readFrame())?.data.slice();
+	if (!homePixels) throw new Error('Home framebuffer is unavailable before APK verification');
+	const fixture = new Uint8Array(await (await fetch(asset('android/home.apk'), { signal })).arrayBuffer());
+	const installed = await installLocalApk({ vm, namespace, signal }, fixture);
+	if (installed !== 'dev.unkernel.home') throw new Error(`Local APK fixture installed as ${installed ?? 'an unchanged package'}`);
+	const fixturePath = await exec(`${android}pm path dev.unkernel.home`);
+	if (!/^package:\/data\/app\//m.test(fixturePath)) throw new Error('APK fixture did not install in Android user storage');
+	await exec(`${android}logcat -c; ${android}am start -n dev.unkernel.home/.HomeActivity -a dev.unkernel.home.CHECK_NETWORK`);
+	await exec(`for i in $(seq 90); do
+ ${android}logcat -d -s BrowserHome:I '*:S' > /tmp/undroid-network-check
+ if grep -q 'Network HTTP 200' /tmp/undroid-network-check &&
+    ${android}dumpsys activity activities | grep topResumedActivity | grep -Fq 'dev.unkernel.home/' &&
+    ${android}dumpsys -t 10 activity dev.unkernel.home/.HomeActivity | grep -q 'View Hierarchy:'; then exit 0; fi
+ if grep -q 'Network failed:' /tmp/undroid-network-check; then cat /tmp/undroid-network-check >&2; exit 1; fi
+ sleep 1
+done
+cat /tmp/undroid-network-check >&2; exit 1`);
+	const networkLog = await exec('cat /tmp/undroid-network-check');
+	for (let i = 0; ; i++) {
+		const pixels = (await vm.readFrame())?.data;
+		let changed = 0;
+		if (pixels) for (let p = 0; p < pixels.length; p += 4) if (pixels[p] !== homePixels[p] || pixels[p + 1] !== homePixels[p + 1] || pixels[p + 2] !== homePixels[p + 2]) changed++;
+		if (changed >= 10000) break;
+		if (i >= 60) throw new Error('Installed APK did not replace Home pixels');
+		await new Promise(resolve => setTimeout(resolve, 500));
+	}
+	// Return through the same Settings/Home check before quiescing the disposable build VM.
+	await prepareAndroidInteraction({ exec, android, home: () => {
+		if (!vm.evdev) throw new Error('Native Android input is unavailable');
+		clickAndroidHome({ evdev: vm.evdev, height: config.height, density: config.density });
+	} });
 	const finalGuest = await inspectAndroidGraphics(command => exec(command), `nsenter -t ${namespace} -m -p /system/bin/`);
-	if (vm.gl?.stats.gpu?.errors || vm.gl?.stats.gpu?.glErrors || bridge.stats.missed) throw new Error('GPU errors or missed frames during interaction');
+	if (vm.gl?.stats.gpu?.errors || vm.gl?.stats.gpu?.glErrors) throw new Error('GPU errors or missed frames during interaction');
 	await collectPerformance();
+	if (parameters.get('exportSeed') === '1') {
+		note('Exporting verified prepared Android data');
+		await exportBrowserSeed(vm, namespace, boot.identity, signal);
+	}
 	note(`Android compositor and input verified: ${guest.compositor}`);
 	await publish({ ok: true, stage: state.stage, elapsedMs: performance.now() - state.started,
-		config, startupReadyMs, compiledVerification, benchmark, performance: performanceReport, guest: finalGuest, interaction, host: vm.gl?.status, gpu: vm.gl?.stats.gpu, transport: bridge.stats });
+		config, startupReadyMs, compiledVerification, benchmark, apk: { packageName: installed, path: fixturePath.trim() }, network: { https200: true, log: networkLog }, seedExported: parameters.get('exportSeed') === '1', preparedSeed: !!boot.seed, performance: performanceReport, guest: finalGuest, interaction, host: vm.gl?.status, gpu: vm.gl?.stats.gpu, transport: desktop.stats });
 	if (reporting) { state.desktop?.dispose(); await vm.stop(); }
 } catch (cause) {
 	state.error = String(cause); note(`Failed: ${String(cause)}`);
@@ -223,7 +247,7 @@ ${state.android}dumpsys -t 2 activity activities || true
 ${state.android}dumpsys -t 2 window windows || true`);
 		} catch (inspectionError) { input = String(inspectionError); }
 	}
-	await publish({ ok: false, stage: state.stage, error: state.error, config, startupReadyMs, compiledVerification, benchmark, navigation, performance: performanceReport, elapsedMs: performance.now() - state.started, log: state.log.slice(-16000), input: input?.slice(0, 32000), gpu: state.vm?.gl?.stats.gpu, transport: state.bridge?.stats });
+	await publish({ ok: false, stage: state.stage, error: state.error, config, startupReadyMs, compiledVerification, benchmark, navigation, performance: performanceReport, elapsedMs: performance.now() - state.started, log: state.log.slice(-16000), input: input?.slice(0, 32000), gpu: state.vm?.gl?.stats.gpu, transport: state.desktop?.stats });
 	state.desktop?.dispose(); await state.vm?.stop();
 } finally {
 	clearInterval(heartbeat);

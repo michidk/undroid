@@ -9,45 +9,41 @@ permissions:
 jobs:
   pack:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+      - run: python3 guest/android/virtio/check.py
       - uses: actions/cache@v4
         id: packed
         with:
           path: vendor/android/web
-          key: android-packed-v1-${{ runner.os }}-${{ hashFiles('guest/android/images.json', 'guest/android/prepare-system.py', 'guest/android/pack-system.sh', 'guest/tools/erofs-utils*', 'guest/tools/pins.sh', '.github/workflows/android-images.yml') }}
+          key: android-virtio-image-v1-${{ runner.os }}-${{ hashFiles('guest/android/images.json', 'guest/android/prepare-system.py', 'guest/android/pack-system.sh', 'guest/android/virtio/**', '.github/workflows/android-images.yml') }}
+      - name: Make room on the disposable runner
+        if: steps.packed.outputs.cache-hit != 'true'
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/powershell /opt/hostedtoolcache/CodeQL
+          df -h .
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
         if: steps.packed.outputs.cache-hit != 'true'
         with:
           version: 0.16.0
-      - uses: actions/cache/restore@v4
+      - name: Install image recipe tools
         if: steps.packed.outputs.cache-hit != 'true'
-        id: erofs
-        with:
-          path: vendor/toolchain/erofs-utils
-          key: android-erofs-${{ hashFiles('guest/tools/erofs-utils.sh', 'guest/tools/pins.sh') }}
-      - run: bash guest/tools/erofs-utils.sh
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends attr openssl util-linux e2fsprogs
+      - name: Fetch verified source recipe
         if: steps.packed.outputs.cache-hit != 'true'
-      - uses: actions/cache/save@v4
-        if: steps.packed.outputs.cache-hit != 'true' && steps.erofs.outputs.cache-hit != 'true'
-        with:
-          path: vendor/toolchain/erofs-utils
-          key: android-erofs-${{ hashFiles('guest/tools/erofs-utils.sh', 'guest/tools/pins.sh') }}
-      - uses: actions/cache/restore@v4
+        run: python3 guest/android/prepare-system.py
+      - uses: actions/cache@v4
         if: steps.packed.outputs.cache-hit != 'true'
-        id: images
         with:
-          path: vendor/android/system/*.zip
-          key: android-images-${{ hashFiles('guest/android/images.json') }}
-      - run: python3 guest/android/prepare-system.py
-        if: steps.packed.outputs.cache-hit != 'true'
-      - uses: actions/cache/save@v4
-        if: steps.packed.outputs.cache-hit != 'true' && steps.images.outputs.cache-hit != 'true'
-        with:
-          path: vendor/android/system/*.zip
-          key: android-images-${{ hashFiles('guest/android/images.json') }}
-      - name: Compress Android disks for browser delivery
+          path: |
+            vendor/android/source/vendor/downloads
+            vendor/android/source/vendor/toolchain/erofs-utils
+            vendor/android/source/vendor/build/android-test-key.p12
+          key: android-virtio-inputs-v1-${{ hashFiles('guest/android/images.json') }}
+      - name: Build unified Android17 root
         if: steps.packed.outputs.cache-hit != 'true'
         run: bash guest/android/pack-system.sh
       - uses: actions/upload-artifact@v4

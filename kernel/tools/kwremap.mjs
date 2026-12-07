@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Pooya Parsa <pooya@pi0.io>
+// @ts-check
 // Build side of a remapped kernel patch (kwdiff.mjs --remap): match the base
 // module's functions, globals and types to the target's by name (the name
 // section, which the kernel keeps: wasm-opt -g; exports for globals) or by
@@ -11,11 +12,28 @@ import { moduleSections, walkBody } from "../../js/core/kremap.ts";
 
 export { applyRemap } from "../../js/core/kremap.ts";
 
+/**
+ * @typedef {import('../../js/core/kremap.ts').Remap} Remap
+ * @typedef {{
+ *   types: string[], funcImports: string[], globalImports: string[],
+ *   funcNames: Map<number, string>, globalNames: Map<number, string>,
+ *   nfuncs: number, nglobals: number, bodies: [number, number][], w: Uint8Array
+ * }} ModuleInfo
+ * @typedef {{ m: Int32Array, matched: number, isMatch: Uint8Array }} IndexMatches
+ * @typedef {Map<number, Map<number, number>>} Votes
+ */
+
+/**
+ * @param {Uint8Array} w
+ * @returns {ModuleInfo}
+ */
 function info(w) {
-	let p;
+	let p = 0;
 	const uleb = () => { let v = 0, s = 1, c; do { c = w[p++]; v += (c & 0x7f) * s; s *= 128; } while (c & 0x80); return v; };
 	const str = () => { const n = uleb(); const r = Buffer.from(w.subarray(p, p + n)).toString(); p += n; return r; };
+	/** @type {ModuleInfo} */
 	const r = { types: [], funcImports: [], globalImports: [], funcNames: new Map(), globalNames: new Map(), nfuncs: 0, nglobals: 0, bodies: [], w };
+	/** @type {Map<number, string>} */
 	const exportedGlobals = new Map();
 	for (const [id, , start, end] of moduleSections(w)) {
 		p = start;
@@ -61,8 +79,17 @@ function info(w) {
 	return r;
 }
 
-/** base index -> target index by key; an unmatched base entry gets the slot after the previous one. */
+/**
+ * base index -> target index by key; an unmatched base entry gets the slot after the previous one.
+ *
+ * @param {number} nBase
+ * @param {(index: number) => string | undefined} keyBase
+ * @param {number} nTarget
+ * @param {(index: number) => string | undefined} keyTarget
+ * @returns {IndexMatches}
+ */
 function matchBy(nBase, keyBase, nTarget, keyTarget) {
+	/** @type {Map<string, number>} */
 	const byKey = new Map();
 	for (let i = 0; i < nTarget; i++) { const k = keyTarget(i); if (k !== undefined && !byKey.has(k)) byKey.set(k, i); }
 	const m = new Int32Array(nBase), isMatch = new Uint8Array(nBase);
@@ -74,9 +101,18 @@ function matchBy(nBase, keyBase, nTarget, keyTarget) {
 	return { m, matched, isMatch };
 }
 
-/** Immediates of one body: [kinds[], values[]]. */
+/**
+ * Immediates of one body: [kinds[], values[]].
+ *
+ * @param {ModuleInfo} x
+ * @param {number} f
+ * @returns {[kinds: string[], values: number[]]}
+ */
 function immediates(x, f) {
-	const kinds = [], vals = [];
+	/** @type {string[]} */
+	const kinds = [];
+	/** @type {number[]} */
+	const vals = [];
 	const [s, e] = x.bodies[f - x.funcImports.length];
 	walkBody(x.w, s, e, (kind, v) => { kinds.push(kind); vals.push(typeof v === "bigint" ? Number(v) : v); });
 	return [kinds, vals];
@@ -89,9 +125,22 @@ function immediates(x, f) {
  * each base address (a constant or a load/store offset at or above
  * `dataStart`) becomes. Data: points with their majority delta, merged into
  * ranges where neighbours agree.
+ *
+ * @param {ModuleInfo} a
+ * @param {ModuleInfo} b
+ * @param {IndexMatches} funcs
+ * @param {number} dataStart
  */
 function learn(a, b, funcs, dataStart) {
-	const gvotes = new Map(), dvotes = new Map();
+	/** @type {Votes} */
+	const gvotes = new Map();
+	/** @type {Votes} */
+	const dvotes = new Map();
+	/**
+	 * @param {Votes} m
+	 * @param {number} k
+	 * @param {number} v
+	 */
 	const vote = (m, k, v) => { let c = m.get(k); if (!c) m.set(k, (c = new Map())); c.set(v, (c.get(v) ?? 0) + 1); };
 	const nimpA = a.funcImports.length;
 	for (let i = nimpA; i < a.nfuncs; i++) {
@@ -108,9 +157,13 @@ function learn(a, b, funcs, dataStart) {
 				vote(dvotes, va[k], vb[k] - va[k]);
 		}
 	}
-	const best = (c) => { let bv, bn = 0; for (const [v, n] of c) if (n > bn) { bv = v; bn = n; } return bv; };
+	/**
+	 * @param {Map<number, number>} c
+	 */
+	const best = (c) => { let bv = 0, bn = 0; for (const [v, n] of c) if (n > bn) { bv = v; bn = n; } return bv; };
 	const globals = new Map([...gvotes].map(([g, c]) => [g, best(c)]));
 	const pts = [...dvotes].map(([x, c]) => [x, best(c)]).sort((p, q) => p[0] - q[0]);
+	/** @type {[start: number, end: number, delta: number][]} */
 	const ranges = [];
 	for (const [x, d] of pts) {
 		const last = ranges.at(-1);
@@ -120,7 +173,14 @@ function learn(a, b, funcs, dataStart) {
 	return { globals, data: ranges.filter((r) => r[2] !== 0) };
 }
 
-/** Index maps and data ranges from base to target ({ funcs, globals, types, data, stats }). */
+/**
+ * Index maps and data ranges from base to target ({ funcs, globals, types, data, stats }).
+ *
+ * @param {Uint8Array} base
+ * @param {Uint8Array} target
+ * @param {{ learnData?: boolean, dataStart?: number }} [options]
+ * @returns {Remap & { stats: string }}
+ */
 export function remapTables(base, target, { learnData = true, dataStart = 0x10000 } = {}) {
 	const a = info(base), b = info(target);
 	const funcs = matchBy(a.nfuncs, (i) => a.funcNames.get(i), b.nfuncs, (i) => b.funcNames.get(i));
@@ -128,7 +188,7 @@ export function remapTables(base, target, { learnData = true, dataStart = 0x1000
 	const learned = learn(a, b, funcs, dataStart);
 	const named = matchBy(a.nglobals, (i) => a.globalNames.get(i), b.nglobals, (i) => b.globalNames.get(i));
 	// Globals by name where they have one, else as the code uses them.
-	const globals = Int32Array.from(named.m, (v, i) => (named.isMatch[i] || !learned.globals.has(i) ? v : learned.globals.get(i)));
+	const globals = Int32Array.from(named.m, (v, i) => (named.isMatch[i] ? v : learned.globals.get(i) ?? v));
 	const data = learnData ? learned.data : [];
 	return {
 		funcs: funcs.m, globals, types: types.m, data: Float64Array.from(data.flat()),
@@ -136,10 +196,21 @@ export function remapTables(base, target, { learnData = true, dataStart = 0x1000
 	};
 }
 
-/** The tables as kremap.ts decodeRemap() reads them. */
+/**
+ * The tables as kremap.ts decodeRemap() reads them.
+ *
+ * @param {Remap} t
+ */
 export function encodeRemap(t) {
+	/** @type {number[]} */
 	const out = [];
+	/**
+	 * @param {number} n
+	 */
 	const uleb = (n) => { do { let b = n & 0x7f; n = Math.floor(n / 128); if (n) b |= 0x80; out.push(b); } while (n); };
+	/**
+	 * @param {number} n
+	 */
 	const zig = (n) => uleb(n < 0 ? -2 * n - 1 : 2 * n);
 	for (const m of [t.funcs, t.globals, t.types]) {
 		uleb(m.length);

@@ -2,7 +2,6 @@
 // Copyright (C) 2026 Michael Lohr <michael@lohr.dev>
 import { cp, mkdir, readFile, rm, link, stat, readdir } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
-import { brotliDecompressSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { seedIdentity, readSeed } from '../guest/android/seed-assets.ts';
@@ -45,14 +44,14 @@ for (const file of ['web.mjs', '_chunks', 'virgl.mjs', 'virgl.wasm']) await cp(`
 await cp(kernel, `${out}/runtime/unkernel.wasm`);
 for (const file of ['LICENSE', 'LICENSE-MIT', 'THIRD-PARTY.md']) await cp(`${root}/${file}`, `${out}/${file}`);
 await mkdir(`${out}/licenses`, { recursive: true });
-for (const name of ['wland', 'coi-serviceworker', 'fzstd']) await cp(`${root}/node_modules/${name}/LICENSE`, `${out}/licenses/${name}.txt`);
+for (const name of ['coi-serviceworker', 'fzstd']) await cp(`${root}/node_modules/${name}/LICENSE`, `${out}/licenses/${name}.txt`);
 for (const file of ['runtime.sh', 'start-init.sh']) await cp(`${root}/guest/android/${file}`, `${out}/android/${file}`);
 await cp(launcher, `${out}/android/home.apk`);
 await cp(`${images}/images.json`, `${out}/android/images.json`);
 const manifest: unknown = JSON.parse(await readFile(`${images}/images.json`, 'utf8'));
 if (!manifest || typeof manifest !== 'object' || !('format' in manifest) || manifest.format !== 'erofs' || !('images' in manifest) || !manifest.images || typeof manifest.images !== 'object') throw new Error('Invalid Android EROFS manifest');
 let diskBytes = 0;
-for (const name of ['system', 'vendor']) {
+for (const name of ['system']) {
 	const file = `${name}.erofs`;
 	const entry: unknown = Reflect.get(manifest.images, name);
 	if (!entry || typeof entry !== 'object' || !('file' in entry) || entry.file !== file || !('bytes' in entry) || !('sha256' in entry) || typeof entry.sha256 !== 'string') throw new Error(`Invalid ${name} image manifest`);
@@ -64,9 +63,6 @@ for (const name of ['system', 'vendor']) {
 	await link(`${images}/${file}`, `${out}/android/${file}`).catch(() => cp(`${images}/${file}`, `${out}/android/${file}`));
 }
 if (diskBytes > 900_000_000) throw new Error('Android disks exceed the 900 MB Pages budget');
-const relay = brotliDecompressSync(await readFile(`${root}/node_modules/wland/dist/wlandr-linux-arm64.br`));
-await Bun.write(`${out}/android/wlandr`, relay);
-await cp(`${root}/node_modules/wland/dist/wland.wasm`, `${out}/wland.wasm`);
 await buildPagesUI();
 await cp(`${root}/pages/fonts`, `${out}/fonts`, { recursive: true });
 await Bun.write(`${out}/.nojekyll`, '');
@@ -78,13 +74,13 @@ if (prepared) {
 }
 if (startup && startupDirectory) {
 	const file = `startup.${startup.codec === 'gzip' ? 'gz' : 'zst'}`;
-	for (const [index, name] of ['system', 'vendor'].entries()) {
+	for (const [index, name] of ['system'].entries()) {
 		if ((await stat(`${images}/${name}.erofs`)).size !== startup.diskBytes[index]) throw new Error('Prebooted Android disk size mismatch');
 	}
 	await link(`${startupDirectory}/${file}`, `${out}/android/${file}`).catch(() => cp(`${startupDirectory}/${file}`, `${out}/android/${file}`));
 }
 const smp = !!await smpKernelFromBundle(new Uint8Array(await readFile(kernel)));
-await Bun.write(`${out}/android/boot.json`, JSON.stringify({ version: 1, identity, maxCpus: smp ? 4 : 1, checkpoint: process.env.ANDROID_CHECKPOINTS !== '0', seed, startup }, null, 2));
+await Bun.write(`${out}/android/boot.json`, JSON.stringify({ version: 2, identity, maxCpus: smp ? 8 : 1, checkpoint: process.env.ANDROID_CHECKPOINTS !== '0', seed, startup }, null, 2));
 async function directoryBytes(path: string): Promise<number> {
 	let bytes = 0;
 	for (const entry of await readdir(path, { withFileTypes: true })) {

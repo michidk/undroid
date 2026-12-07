@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Michael Lohr <michael@lohr.dev>
+import { androidCpuCounts, androidDisplayOptions } from '../guest/android/performance.ts';
+
 export const performancePresets = [
 	{ id: 'low', name: 'Low', cpus: '1', display: 'small', graphics: 'webgl', detail: '1 core · 240 × 426', description: 'Less load on your computer.' },
 	{ id: 'medium', name: 'Medium', cpus: '2', display: 'standard', graphics: 'webgl', detail: '2 cores · 360 × 640', description: 'A balanced place to start.' },
@@ -20,13 +22,15 @@ export const launchSettingsKey = 'undroid-launch-settings-v1';
 const launchDefaults = { cpus: '2', display: 'standard', graphics: 'webgl', compile: 'off' };
 export function parseLaunchSettings(value: unknown) {
 	if (!value || typeof value !== 'object' ||
-		!('cpus' in value) || !['1', '2', '4'].some(cpu => cpu === value.cpus) ||
-		!('display' in value) || (value.display !== 'standard' && value.display !== 'small') ||
-		!('graphics' in value) || (value.graphics !== 'webgl' && value.graphics !== 'software') ||
+		!('cpus' in value) || !androidCpuCounts.some(cpu => String(cpu) === value.cpus) ||
+		!('display' in value) ||
+		!('graphics' in value) || value.graphics !== 'webgl' ||
 		!('compile' in value) || (value.compile !== 'off' && value.compile !== 'speed')) throw new Error('Invalid saved launch settings');
-	// The CPU check above validates values; construct the numeric choice explicitly.
-	const cpus = value.cpus === '4' ? '4' : value.cpus === '2' ? '2' : '1';
-	return { cpus, display: value.display, graphics: value.graphics, compile: value.compile };
+	// The CPU check above validates values; construct the string choice explicitly.
+	const cpus = value.cpus === '8' ? '8' : value.cpus === '4' ? '4' : value.cpus === '2' ? '2' : '1';
+	const display = androidDisplayOptions.find(option => option.id === value.display);
+	if (!display) throw new Error('Invalid saved display setting');
+	return { cpus, display: display.id, graphics: value.graphics, compile: value.compile };
 }
 
 /** URL settings override each saved field, including an explicit invalid value

@@ -2,7 +2,7 @@
 <!-- Copyright (C) 2026 Pooya Parsa <pooya@pi0.io> -->
 # Android guest
 
-`android/` owns Android system/vendor images, runtime configuration, APK
+`android/` owns the unified Android root, runtime configuration, APK
 installation, startup checkpoints and integration checks. `base/` builds the
 small BusyBox initramfs that mounts the kernel interfaces and serves host control
 sessions before Android starts. The host then invokes `android/runtime.sh` and
@@ -15,9 +15,9 @@ desktop packages.
 
 | Path | Purpose |
 | --- | --- |
-| `android/images.json` | Pinned Android system/vendor image URLs and checksums |
-| `android/prepare-system.py` | Download and verify the Android images |
-| `android/pack-system.sh` | Pack Android images as compressed EROFS disks |
+| `android/images.json` | Pinned Android source recipe and input checksums |
+| `android/prepare-system.py` | Download and verify the pinned source recipe |
+| `android/pack-system.sh` | Build one compressed Android EROFS root |
 | `android/kernel.config` | Binder and other Android kernel requirements |
 | `base/` | Bootstrap init, mounts, BusyBox and host control tools |
 | `src/` | Guest side of vsock, host filesystem transfer and command execution |
@@ -26,7 +26,7 @@ desktop packages.
 | `tools/` | Initramfs writer and pinned EROFS build tools |
 
 ```sh
-kernel/build.sh base
+guest/android/virtio/build-kernel.sh
 bun run android:prepare
 bun run android:check
 bun run test:android
@@ -35,3 +35,9 @@ bun run test:android
 The separate Bionic fixture is a small Android compatibility check, not the
 showcase system image. See the [root README](../README.md) for Pages packaging
 and complete Android verification.
+
+The native Android 17 backend uses one unified EROFS root containing system and
+vendor. Follow [the pinned virtio image recipe](android/virtio/README.md) to build
+matching image/kernel assets. The browser presents the DRM scanout directly and
+injects native evdev input. Real virgl readiness requires the Chromium graphics
+harness; a Node framebuffer check cannot establish WebGL rendering.

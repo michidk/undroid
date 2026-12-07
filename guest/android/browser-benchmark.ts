@@ -1,32 +1,28 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Michael Lohr <michael@lohr.dev>
-import type { createWland } from 'wland/client';
-import type { androidGpuSource } from '../../pages/graphics.ts';
+import type { KernelHandle } from '../../js/web.ts';
+import { resolveAndroidHome } from './interaction.ts';
 import { clickAndroidHome } from './home-input.ts';
 
 type Rect = { x: number; y: number; width: number; height: number };
 /** Opt-in real Settings workload. Timings stop at visible content changes;
  * activity/text checks run afterwards and reject fast but incorrect responses. */
-export async function benchmarkAndroidBrowser({ exec, android, desktop, bridge, signal, trials, note }: {
+export async function benchmarkAndroidBrowser({ exec, android, vm, canvas, signal, trials, note }: {
 	exec: (command: string) => Promise<string>; android: string;
-	desktop: Awaited<ReturnType<typeof createWland>>; bridge: ReturnType<typeof androidGpuSource>;
+	vm: KernelHandle; canvas: HTMLCanvasElement;
 	signal: AbortSignal; trials: number; note: (stage: string) => void;
 }) {
 	const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 	const scratch = document.createElement('canvas');
 	const context = scratch.getContext('2d', { willReadFrequently: true });
 	if (!context) throw new Error('Benchmark readback canvas unavailable');
-	const surface = () => {
-		const window = desktop.view.windows().find(window => !window.minimized);
-		if (!window) throw new Error('No Android input window');
-		return window;
-	};
+	if (!vm.evdev) throw new Error('Native Android input is unavailable');
+	const evdev = vm.evdev;
+	const homeComponent = await resolveAndroidHome({ exec, android });
+	const homePackage = homeComponent.split('/')[0]!;
 	const pixels = (rect: Rect) => {
-		const window = surface();
-		const canvas = Array.from(window.element.querySelectorAll('canvas')).find(canvas => canvas.width >= 360 && canvas.height >= 640 && getComputedStyle(canvas).display !== 'none');
-		if (!canvas) throw new Error('No Android display canvas');
 		scratch.width = rect.width; scratch.height = rect.height;
-		context.drawImage(canvas, rect.x, rect.y, rect.width, rect.height, 0, 0, rect.width, rect.height);
+		context.drawImage(canvas, rect.x * canvas.width / 360, rect.y * canvas.height / 640, rect.width * canvas.width / 360, rect.height * canvas.height / 640, 0, 0, rect.width, rect.height);
 		return context.getImageData(0, 0, rect.width, rect.height).data;
 	};
 	const content = { x: 32, y: 80, width: 296, height: 480 };
@@ -45,21 +41,12 @@ export async function benchmarkAndroidBrowser({ exec, android, desktop, bridge, 
 		}
 		throw new Error('Benchmark input produced no visible content response within 60 seconds');
 	};
-	const focus = () => { const window = surface(); desktop.input.focus(window.conn, window.surface); return window; };
 	const click = (x: number, y: number) => {
-		const w = focus(), time = performance.now() >>> 0;
-		desktop.engine.pointerEnter(w.conn, w.surface, x, y);
-		desktop.engine.pointerMotion(w.conn, time, x, y);
-		desktop.engine.pointerButton(w.conn, time, 0x110, true);
-		desktop.engine.pointerButton(w.conn, time + 1, 0x110, false);
+		evdev.moveTo(x / 360, y / 640);
+		evdev.tabletButton(0x110, true); evdev.tabletButton(0x110, false);
 	};
-	const key = (code: number, pressed: boolean) => desktop.engine.key(surface().conn, performance.now() >>> 0, code, pressed);
-	const wheel = (amount: number) => {
-		const w = focus(), time = performance.now() >>> 0;
-		desktop.engine.pointerEnter(w.conn, w.surface, 180, 420);
-		desktop.engine.pointerMotion(w.conn, time, 180, 420);
-		desktop.engine.pointerAxis(w.conn, time, 0, amount, amount > 0 ? 360 : -360);
-	};
+	const key = (code: number, pressed: boolean) => evdev.key(code, pressed);
+	const wheel = (amount: number) => { evdev.moveTo(0.5, 420 / 640); evdev.tabletWheel(-amount / 120); };
 	const tree = async () => {
 		const xml = await exec(`${android}sh -s <<'ANDROID_UI_DUMP'
 set -eu
@@ -97,14 +84,14 @@ ANDROID_UI_DUMP`);
 		if (!match) throw new Error('Benchmark control missing from Android UI');
 		const [x, y, right, bottom] = match.slice(1).map(Number);
 		if (x === undefined || y === undefined || right === undefined || bottom === undefined || right <= x || bottom <= y) throw new Error('Invalid Android control bounds');
-		return { x, y, width: right - x, height: bottom - y };
+		return { x: x * 360 / canvas.width, y: y * 640 / canvas.height, width: Math.round((right - x) * 360 / canvas.width), height: Math.round((bottom - y) * 640 / canvas.height) };
 	};
 	const home = async () => {
-		const before = pixels(content), w = focus(), started = performance.now();
-		clickAndroidHome({ engine: desktop.engine, conn: w.conn, surface: w.surface, width: 360, height: 640 });
+		const before = pixels(content), started = performance.now();
+		clickAndroidHome({ evdev, height: canvas.height, density: canvas.width * 160 / 360 });
 		const response = await changed(before, content, started);
 		await exec(`for i in $(seq 40); do
-if ${android}dumpsys activity activities | grep -q 'topResumedActivity.*com.android.launcher3/' && ${android}dumpsys -t 5 activity com.android.launcher3/.uioverrides.QuickstepLauncher | grep -q 'View Hierarchy:'; then exit 0; fi
+if ${android}dumpsys activity activities | grep topResumedActivity | grep -Fq '${homePackage}/' && ${android}dumpsys -t 5 activity ${homeComponent} | grep -q 'View Hierarchy:'; then exit 0; fi
 sleep .2; done; exit 1`);
 		return response;
 	};
@@ -112,7 +99,7 @@ sleep .2; done; exit 1`);
 	// Let startup services settle, then discard a complete warm-up workload.
 	note('Settling Android before the benchmark');
 	await pause(15000);
-	if (!(await exec(`${android}dumpsys activity activities | grep topResumedActivity`)).includes('com.android.launcher3/')) throw new Error('Benchmark must start from the verified launcher');
+	if (!(await exec(`${android}dumpsys activity activities | grep topResumedActivity`)).includes(`${homePackage}/`)) throw new Error('Benchmark must start from the verified launcher');
 	for (let trial = 0; trial <= trials; trial++) {
 		note(`${trial === 0 ? 'Warm-up' : `Trial ${trial}/${trials}`}: Settings opening`);
 		const before = pixels(content), started = performance.now();
@@ -144,8 +131,8 @@ sleep .2; done; exit 1`);
 		note(`Trial ${trial}: Home navigation`);
 		const homeResponseMs = await home();
 		if (trial > 0) results.push({ trial, settingsResponseMs, scrollResponseMs, typingResponseMs, homeResponseMs });
-		if (bridge.stats.missed || bridge.stats.failed || bridge.stats.rejected) throw new Error('Graphics errors during benchmark');
+		if (vm.gl?.stats.gpu?.errors || vm.gl?.stats.gpu?.glErrors) throw new Error('Graphics errors during benchmark');
 	}
 	return { pollingMs: 25, warmupTrials: 1, results, errors: 0,
-		note: 'Visible first response to real Wayland scroll, key and Home input; Settings is opened by an Android activity command. UI hierarchy work is excluded from response timings. One warmed session per configuration.' };
+		note: 'Visible first response to native evdev scroll, key and Home input; Settings is opened by an Android activity command. UI hierarchy work is excluded from response timings. One warmed session per configuration.' };
 }

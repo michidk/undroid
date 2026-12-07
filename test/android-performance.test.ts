@@ -2,19 +2,22 @@
 // Copyright (C) 2026 Michael Lohr <michael@lohr.dev>
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { fitGpuSize, makeEdid } from '../js/core/virtio-gpu.ts';
 import { androidPerformance, compileAndroidApps, packagedPerformanceMatches, performanceKey, performanceRuntime } from '../guest/android/performance.ts';
 
 test('performance configurations isolate startups and set density before init', () => {
 	const keys = new Set<string>();
-	for (const cpus of [1, 2, 4]) for (const display of ['standard', 'small']) for (const compile of ['off', 'speed']) {
+	for (const cpus of [1, 2, 4, 8]) for (const [display, width, height, density] of [
+		['small', 240, 426, 120], ['standard', 360, 640, 160],
+		['1080p', 1080, 1920, 480], ['1440p', 1440, 2560, 640],
+	] as const) for (const compile of ['off', 'speed']) {
 		const config = androidPerformance(new URLSearchParams({ cpus: String(cpus), display, compile }));
-		assert.equal(config.cpus, cpus);
-		assert.equal(config.width, display === 'small' ? 240 : 360);
-		assert.match(performanceRuntime('ro.sf.lcd_density=160\n', config), new RegExp(`ro.sf.lcd_density=${config.density}`));
+		assert.deepEqual(config, { cpus, display, compile, width, height, density });
+		assert.match(performanceRuntime('UNDROID_DENSITY=160\n', config), new RegExp(`UNDROID_DENSITY=${density}`));
 		keys.add(performanceKey(config));
 	}
-	assert.equal(keys.size, 12, 'different CPU, display or compilation state must never share a checkpoint');
-	assert.throws(() => androidPerformance(new URLSearchParams('cpus=3')));
+	assert.equal(keys.size, 32, 'different CPU, display or compilation state must never share a checkpoint');
+	for (const cpu of ['0', '3', '16', '8.0', '08']) assert.throws(() => androidPerformance(new URLSearchParams({ cpus: cpu })));
 	assert.throws(() => androidPerformance(new URLSearchParams('display=unknown')));
 	assert.throws(() => androidPerformance(new URLSearchParams('compile=unknown')));
 	assert.throws(() => performanceRuntime('changed runtime', androidPerformance(new URLSearchParams())));
@@ -27,7 +30,7 @@ test('packaged startup can seed compilation but cannot change CPUs, output or ne
 		assert.equal(packagedPerformanceMatches(config, 1, true, false), false);
 		assert.equal(packagedPerformanceMatches(config, 2, true, true), false);
 	}
-	assert.equal(packagedPerformanceMatches(androidPerformance(new URLSearchParams('display=small')), 1, true, true), false);
+	for (const display of ['small', '1080p', '1440p']) assert.equal(packagedPerformanceMatches(androidPerformance(new URLSearchParams({ display })), 1, true, true), false);
 });
 
 test('compilation refuses a success command unless ART confirms compiled code', async () => {
@@ -77,4 +80,16 @@ test('an unverified preparation recompiles Settings even when ART reports speed'
 		return '[status=speed]';
 	}, '');
 	assert.deepEqual(compiled, ['com.android.settings']);
+});
+
+
+test('Full HD and QHD reach virtio-gpu at native resolution without EDID downscaling', () => {
+	for (const [display, width, height, density] of [['1080p', 1080, 1920, 480], ['1440p', 1440, 2560, 640]] as const) {
+		const config = androidPerformance(new URLSearchParams({ display }));
+		const mode = fitGpuSize({ width: config.width, height: config.height, dpi: config.density });
+		assert.deepEqual(mode, { width, height, dpi: density });
+		const edid = makeEdid(mode);
+		assert.equal(edid[56]! | ((edid[58]! >> 4) << 8), width);
+		assert.equal(edid[59]! | ((edid[61]! >> 4) << 8), height);
+	}
 });

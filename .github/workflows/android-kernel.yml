@@ -25,7 +25,12 @@ jobs:
             vendor/build/bundle/unkernel.wasm
             vendor/build/kernel/.config
             vendor/build/kernel-smp/.config
-          key: android-kernel-v1-${{ runner.os }}-${{ hashFiles('kernel/**', 'src/**', 'include/**', 'guest/base/**', 'guest/src/**', 'guest/lib/**', 'guest/build.sh', 'guest/android/kernel.config', 'build.zig*', '.github/workflows/android-kernel.yml') }}
+          key: android-virtio-kernel-v1-${{ runner.os }}-${{ hashFiles('kernel/**', 'src/**', 'include/**', 'guest/base/**', 'guest/src/**', 'guest/lib/**', 'guest/build.sh', 'guest/android/kernel.config', 'guest/android/images.json', 'guest/android/prepare-system.py', 'guest/android/virtio/**', 'build.zig*', '.github/workflows/android-kernel.yml') }}
+      - name: Make room on the disposable runner
+        if: steps.kernel.outputs.cache-hit != 'true'
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/powershell /opt/hostedtoolcache/CodeQL
+          df -h .
       - name: Install LLVM and build tools
         if: steps.kernel.outputs.cache-hit != 'true'
         run: |
@@ -45,35 +50,33 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - run: python3 guest/android/prepare-system.py
+        if: steps.kernel.outputs.cache-hit != 'true'
       - uses: actions/cache/restore@v4
         if: steps.kernel.outputs.cache-hit != 'true'
         id: toolchain
         with:
           path: |
-            vendor/toolchain
-            vendor/src/llvm22
-            vendor/build/lld22
-          key: android-llvm22-distro-v1-${{ hashFiles('kernel/patches/llvm/**') }}
+            vendor/android/source/vendor/toolchain
+            vendor/android/source/vendor/src/llvm22
+            vendor/android/source/vendor/build/lld22
+          key: android-virtio-llvm22-v1-${{ hashFiles('guest/android/images.json') }}
       - run: bun install --frozen-lockfile
-      - run: bash kernel/build.sh toolchain
+      - run: KW_BUILD="$PWD/vendor/build" bash vendor/android/source/kernel/build.sh toolchain
         if: steps.kernel.outputs.cache-hit != 'true'
       - uses: actions/cache/save@v4
         if: steps.kernel.outputs.cache-hit != 'true' && steps.toolchain.outputs.cache-hit != 'true'
         with:
           path: |
-            vendor/toolchain
-            vendor/src/llvm22
-            vendor/build/lld22
-          key: android-llvm22-distro-v1-${{ hashFiles('kernel/patches/llvm/**') }}
-      - run: bash kernel/build.sh kernel
-        if: steps.kernel.outputs.cache-hit != 'true'
-      - run: KW_SMP=0 bash kernel/build.sh smp
-        if: steps.kernel.outputs.cache-hit != 'true'
-      - run: KW_SMP=1 bash kernel/build.sh base
+            vendor/android/source/vendor/toolchain
+            vendor/android/source/vendor/src/llvm22
+            vendor/android/source/vendor/build/lld22
+          key: android-virtio-llvm22-v1-${{ hashFiles('guest/android/images.json') }}
+      - run: bash guest/android/virtio/build-kernel.sh
         if: steps.kernel.outputs.cache-hit != 'true'
       - name: Verify Binder configuration
         run: |
-          for option in CONFIG_ANDROID_BINDER_IPC=y CONFIG_ANDROID_BINDERFS=y; do
+          for option in CONFIG_ANDROID_BINDER_IPC=y CONFIG_ANDROID_BINDERFS=y CONFIG_SECURITY_SELINUX=y CONFIG_KW_ANDROID_MEMFD_ASHMEM=y CONFIG_KW_ANDROID_BPF_RINGBUF_FLAT=y CONFIG_KW_ANDROID_VIRTGPU_ABGR=y CONFIG_DRM_VIRTIO_GPU=y CONFIG_INPUT_EVDEV=y; do
             grep -Fx "$option" vendor/build/kernel/.config
           done
       - name: Verify SMP kernel configuration

@@ -2,13 +2,14 @@
 // Copyright (C) 2026 Michael Lohr <michael@lohr.dev>
 // Bounded kernel smoke check; run separately from the full Android VM.
 import { writeFile } from 'node:fs/promises';
+import { androidCpuCounts } from './performance.ts';
 import { createKernel } from '../../js/node.ts';
 
 const kernel = process.env.ANDROID_KERNEL;
 if (!kernel) throw new Error('Set ANDROID_KERNEL to the Android UP/SMP bundle');
 const signal = AbortSignal.timeout(180000);
 const results = [];
-for (const cpus of [1, 2, 4]) {
+for (const cpus of androidCpuCounts) {
 	const vm = await createKernel({ kernel, cpus, memoryMiB: 512, signal });
 	try {
 		const run = await vm.exec('/bin/sh', ['-ec', `

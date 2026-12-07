@@ -1,17 +1,24 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Michael Lohr <michael@lohr.dev>
+export const androidCpuCounts = [1, 2, 4, 8] as const;
+export const androidDisplayOptions = [
+	{ id: 'small', label: '240 × 426 · fewer pixels', width: 240, height: 426, density: 120 },
+	{ id: 'standard', label: '360 × 640', width: 360, height: 640, density: 160 },
+	{ id: '1080p', label: '1080 × 1920 · Full HD', width: 1080, height: 1920, density: 480 },
+	{ id: '1440p', label: '1440 × 2560 · QHD', width: 1440, height: 2560, density: 640 },
+] as const;
+
 /** Configuration is fixed before Android init and is part of every checkpoint key. */
 export function androidPerformance(search: URLSearchParams) {
 	const cpu = search.get('cpus') ?? '1';
 	const display = search.get('display') ?? 'standard';
 	const compile = search.get('compile') ?? 'off';
-	if (cpu !== '1' && cpu !== '2' && cpu !== '4') throw new Error('Android supports 1, 2 or 4 CPUs');
-	if (display !== 'standard' && display !== 'small') throw new Error('Use standard or small display');
+	const cpus = androidCpuCounts.find(count => String(count) === cpu);
+	const output = androidDisplayOptions.find(option => option.id === display);
+	if (cpus === undefined) throw new Error('Android supports 1, 2, 4 or 8 CPUs');
+	if (!output) throw new Error('Use small, standard, 1080p or 1440p display');
 	if (compile !== 'off' && compile !== 'speed') throw new Error('Use off or speed app compilation');
-	const cpus = cpu === '4' ? 4 : cpu === '2' ? 2 : 1;
-	return { cpus, display, compile, ...display === 'small'
-		? { width: 240, height: 426, density: 120 }
-		: { width: 360, height: 640, density: 160 } };
+	return { cpus, display: output.id, compile, width: output.width, height: output.height, density: output.density };
 }
 export type AndroidPerformance = ReturnType<typeof androidPerformance>;
 
@@ -26,8 +33,8 @@ export function performanceKey(config: AndroidPerformance): string {
 }
 
 export function performanceRuntime(runtime: string, config: AndroidPerformance): string {
-	if (!runtime.includes('ro.sf.lcd_density=160')) throw new Error('Android runtime has no expected display density');
-	return runtime.replace('ro.sf.lcd_density=160', `ro.sf.lcd_density=${config.density}`);
+	if (!runtime.includes('UNDROID_DENSITY=160')) throw new Error('Android runtime has no expected display density');
+	return runtime.replace('UNDROID_DENSITY=160', `UNDROID_DENSITY=${config.density}`);
 }
 
 /** Compile only built-in interactive apps, then verify ART actually used the requested filter. */
@@ -46,22 +53,24 @@ set -eu
 mkdir -p /data/local/tmp /data/dalvik-cache/arm64
 package=${name}
 apk=$(pm path "$package" | sed -n 's/^package://p')
-case "$apk" in /system/system_ext/priv-app/*/*.apk) ;; *) echo "Unexpected built-in APK: $apk" >&2; exit 1;; esac
+case "$apk" in /system_ext/priv-app/*/*.apk) ;; *) echo "Unexpected built-in APK: $apk" >&2; exit 1;; esac
 stem=$(basename "$apk" .apk)
 prebuilt=$(dirname "$apk")/oat/arm64/$stem
 cache=/data/dalvik-cache/arm64/$(printf '%s' "$apk" | sed 's@^/@@; s@/@\\@@g')@classes
 if [ -s "$cache.dex" ]; then oat=$cache.dex; else oat=$prebuilt.odex; fi
 # ART checks canonical library paths, while the image's package declarations
-# contain the /system_ext alias. Preserve the context and normalize that alias.
+# name canonical paths in the unified root. Preserve the recorded context.
 context=$(/apex/com.android.art/bin/oatdump --oat-file="$oat" --header-only | sed -n 's/^classpath = //p' | head -1)
 [ -n "$context" ] || { echo "Missing ART class-loader context for $package" >&2; exit 1; }
-context=$(printf '%s' "$context" | sed 's/\\*[0-9][0-9]*//g; s@/system_ext/@/system/system_ext/@g')
+context=$(printf '%s' "$context" | sed 's/\\*[0-9][0-9]*//g')
 zygote=$(pidof zygote64)
 set -- $zygote
 tr '\\000' '\\n' < /proc/$1/environ > /data/local/tmp/unkernel-compiler-env
 while IFS= read -r entry; do
     case "$entry" in BOOTCLASSPATH=*|DEX2OATBOOTCLASSPATH=*|ANDROID_ROOT=*|ANDROID_ART_ROOT=*|ANDROID_I18N_ROOT=*|ANDROID_TZDATA_ROOT=*|ANDROID_RUNTIME_ROOT=*) export "$entry";; esac
 done < /data/local/tmp/unkernel-compiler-env
+sdk=$(getprop ro.build.version.sdk)
+case "$sdk" in ''|*[!0-9]*) echo "Invalid Android SDK version" >&2; exit 1;; esac
 set --
 if [ -s "$cache.vdex" ]; then set -- "--input-vdex=$cache.vdex";
 elif [ -s "$prebuilt.vdex" ]; then set -- "--input-vdex=$prebuilt.vdex"; fi
@@ -74,7 +83,7 @@ trap 'rm -f "$cache.unkernel.dex" "$cache.unkernel.vdex" /data/local/tmp/unkerne
     --instruction-set=arm64 --instruction-set-features=default --instruction-set-variant=generic \
     --compiler-filter=speed --compilation-reason=cmdline --no-watch-dog \
     --max-image-block-size=524288 --resolve-startup-const-strings=true --generate-mini-debug-info \
-    --runtime-arg -Xdeny-art-apex-data-files --runtime-arg -Xtarget-sdk-version:33 \
+    --runtime-arg -Xdeny-art-apex-data-files --runtime-arg -Xtarget-sdk-version:$sdk \
     --runtime-arg -Xms64m --runtime-arg -Xmx512m --compile-individually "$@"
 chmod 644 "$cache.unkernel.dex" "$cache.unkernel.vdex"
 chown 1000:1000 "$cache.unkernel.dex" "$cache.unkernel.vdex"

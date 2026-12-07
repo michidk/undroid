@@ -25,7 +25,10 @@ Keep the project focused on that experience and preserve upstream attribution.
   shadcn/ui components and theme tokens.
 - The setup page shows an explicitly illustrative phone. Start the VM only after
   Launch Android. Medium defaults to two guest CPUs, the standard display and
-  WebGL; Low uses one CPU and the small display; High uses four CPUs.
+  WebGL; Low uses one CPU and the small display; High uses four CPUs. Advanced
+  settings also offer eight CPUs and native 1080 × 1920 / 1440 × 2560 outputs.
+  Keep their Android density at 480 / 640 DPI and scale the phone in CSS without
+  reducing its render resolution.
 - React owns the shell and progress display. The VM renderer owns the live phone.
   Keep settings controls mounted when collapsed or when switching views:
   `pages/main.ts` binds native controls once and updates them directly.
@@ -47,21 +50,21 @@ Keep the project focused on that experience and preserve upstream attribution.
 
 ## Rendering and input
 
-- Default to WebGL unless the URL explicitly selects software graphics. When
-  WebGL2 is unavailable, explain the slower fallback in a popup before continuing;
-  retain the user's option to disable fallback.
+- The Android 17 image requires WebGL2 and presents through native virtio-gpu
+  scanout. Do not reintroduce a Wayland service, wland relay, software fallback
+  control or compositor surface protocol. Report missing WebGL2 before boot.
 - A browser software renderer still provides WebGL. Report its actual identity
   without silently changing the selected graphics path.
-- Preserve the Android virtio-gpu/Mesa/GBM path and GPU buffer presentation in
-  `pages/graphics.ts`. Check Android's compositor renderer as well as browser
+- Preserve the Android DRM composer, virtio-gpu/Mesa/minigbm path and direct
+  scanout presentation in `pages/direct-display.ts`. Check Android's compositor renderer as well as browser
   WebGL availability. Do not treat either alone as proof of accelerated Android.
-- Keep `patches/wland-pointer-scale.patch`: coordinates must work at normal,
-  mobile and fullscreen sizes.
-- Send pointer motion before pressing. Use `guest/android/home-input.ts` for
-  navigation checks in browser and headless harnesses.
+- Map input through the actual canvas rectangle, including CSS scaling and
+  fullscreen letterboxing. Use native evdev touchscreen events, and release
+  held input on cancellation, focus loss and Stop. Use `guest/android/home-input.ts`
+  for density-aware navigation checks in browser and headless harnesses.
 - A drawn launcher is insufficient for readiness. Check input focus, its UI
   thread, SystemUI response and the drawn navigation surface. The input readiness
-  budget is 180 seconds for one CPU and 90 seconds for two or four CPUs.
+  budget is 180 seconds for one CPU and 90 seconds for two, four or eight CPUs.
 - Before clicking Home from Settings, wait for a drawn, touchable navigation-bar
   input window and responsive SystemUI. Verify actual compositor pointer input
   returns to the launcher.
@@ -78,7 +81,8 @@ Keep the project focused on that experience and preserve upstream attribution.
   restoration. Browser storage is optional and may be evicted. Clear only the
   requested Undroid cache; leave unrelated or older user storage untouched.
 - Do not persist live WebGL objects or personal device conditions in shared
-  checkpoints. Do not encode packaged checkpoints again on first use.
+  checkpoints. The current native backend saves pre-init state only; it does not
+  restore an already booted GPU session. Do not encode packaged checkpoints again on first use.
 - Compress snapshots in bounded views without copying the complete encoded
   snapshot into a Blob. Preserve the gzip storage format.
 - Keep app compilation opt-in. Before accepting `compile=speed`, verify ART
@@ -110,7 +114,7 @@ bun run test:pages-ui
 `bun run test` also covers the retained runtime. Run `zig build test` after ARM64
 execution changes. Android integration checks need matching prepared assets:
 `bun run android:check` checks Bionic/Binder prerequisites, `bun run test:pages`
-boots Android, and `bun run test:android-graphics` checks the WebGL compositor and
+is a native framebuffer harness; use the browser graphics harness for virgl, and `bun run test:android-graphics` checks the WebGL compositor and
 real input. Use the existing harnesses and their reports; a successful APK
 installation alone does not establish app compatibility.
 
@@ -126,7 +130,7 @@ produce replacement startup data, then rebuild and verify the prepared package.
 - Keep the complete Pages package below 998 MB. The workflows build Android
   assets through this repository's reusable workflows and cache by source inputs.
   Retain startup verification on cache hits.
-- Before deployment, verify HTTP checkpoint restoration, Settings and Home
+- Before deployment, verify prepared startup over HTTP, Settings and Home
   pointer input, and Android HTTPS through WISP. Only `main` deploys; feature
   branches run checks without replacing the live site.
 - Publish maintained source, required assets, licenses and automated checks.

@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Michael Lohr <michael@lohr.dev>
+import { androidCpuCounts, androidDisplayOptions } from '../guest/android/performance.ts';
 import { useSyncExternalStore, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { ArrowDownToLine, ArrowUpRight, Box, CircleHelp, Cpu, Battery, Clock3, SunMoon, Expand, Code2, Globe2, HardDrive, Link2, Play, Settings2, ShieldCheck, Smartphone, Square, Upload } from 'lucide-react';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from './components/ui/accordion';
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogTitle, AlertDialogDescription } from './components/ui/alert-dialog';
-import { chooseFallback, fallbackIsOpen, subscribeFallback } from './graphics-fallback';
 import { Badge } from './components/ui/badge';
 import { Button } from './components/ui/button';
 import { Input } from './components/ui/input';
@@ -32,24 +31,9 @@ function StartupProgress() {
 	const state = useSyncExternalStore(subscribeBootProgress, () => bootProgress);
 	return <Progress id="boot-progress" hidden={!state.visible} value={state.value === null ? null : state.value / state.max * 100} aria-labelledby="status" aria-valuetext={state.label} className="h-1.5" />;
 }
-function GraphicsFallbackDialog() {
-	const open = useSyncExternalStore(subscribeFallback, fallbackIsOpen);
-	return <AlertDialog open={open} onOpenChange={next => { if (!next) chooseFallback('cancel'); }}>
-		<AlertDialogContent>
-			<AlertDialogTitle>WebGL2 is unavailable</AlertDialogTitle>
-			<AlertDialogDescription>Android can run with software graphics, but it may be noticeably slower. You can change the graphics mode or disable automatic fallback in Device settings.</AlertDialogDescription>
-			<div className="flex flex-wrap justify-end gap-2">
-				<AlertDialogCancel asChild><Button variant="outline" onClick={() => chooseFallback('cancel')}>Cancel</Button></AlertDialogCancel>
-				<AlertDialogAction asChild><Button onClick={() => chooseFallback('software')}>Use software graphics</Button></AlertDialogAction>
-			</div>
-			<Button variant="ghost" size="sm" className="justify-self-start text-muted-foreground" onClick={() => chooseFallback('disable')}>Disable automatic fallback</Button>
-		</AlertDialogContent>
-	</AlertDialog>;
-}
 function App() {
 	const setup = useSyncExternalStore(subscribeSessionScreen, sessionScreen) === 'setup';
 	return <>
-		<GraphicsFallbackDialog />
 		<header className="site-header">
 			<a className="brand" href="./" aria-label="Undroid home"><span className="brand-mark"><Smartphone className="size-5" /></span>Undroid<span className="brand-caption">Android in your browser</span></a>
 			<Button asChild variant="ghost" size="sm"><a href="https://github.com/michidk/undroid"><Code2 />View source<ArrowUpRight /></a></Button>
@@ -59,7 +43,7 @@ function App() {
 			<Welcome hidden={!setup} />
 			<aside className="panel" aria-label="Session controls">
 				<div className="session-controls">
-					<div className="session-heading"><div className="flex items-center justify-between gap-3"><h2>{setup ? 'Set up your Android' : 'Your session'}</h2><Badge variant="secondary" className="gap-1.5"><span className="size-1.5 rounded-full bg-primary" />Android 13</Badge></div><p>{setup ? 'Choose a profile, then make it yours.' : 'Install an app. Make it yours.'}</p><div className="session-specs"><span><Cpu className="size-3.5" />ARM64</span><span>2 GiB RAM</span><output id="display-size">360 × 640</output></div></div>
+					<div className="session-heading"><div className="flex items-center justify-between gap-3"><h2>{setup ? 'Set up your Android' : 'Your session'}</h2><Badge variant="secondary" className="gap-1.5"><span className="size-1.5 rounded-full bg-primary" />Android 17</Badge></div><p>{setup ? 'Choose a profile, then make it yours.' : 'Install an app. Make it yours.'}</p><div className="session-specs"><span><Cpu className="size-3.5" />ARM64</span><span>2 GiB RAM</span><output id="display-size">360 × 640</output></div></div>
 					<div hidden={!setup}><PerformancePresets /></div>
 					<Accordion type="multiple" defaultValue={['apps']}>
 						<Section hidden={setup} value="apps" icon={<Box className="size-4 text-muted-foreground" />} title="Install an app">
@@ -72,12 +56,13 @@ function App() {
 							<p id="apk-message" className="hint" role="status" aria-live="polite">Start Android to install an app. APK links need internet.</p>
 						</Section>
 						<Section value="device" icon={<Settings2 className="size-4 text-muted-foreground" />} title={setup ? 'Advanced settings' : 'Device settings'}>
-							<div className="flex items-center justify-between text-xs"><span className="text-muted-foreground">System image</span><span>Android 13 · ARM64</span></div>
-							<Field id="cpu-mode" label="CPU cores"><NativeSelect id="cpu-mode" defaultValue="2"><NativeSelectOption value="1">1 core</NativeSelectOption><NativeSelectOption value="2">2 cores</NativeSelectOption><NativeSelectOption value="4">4 cores</NativeSelectOption></NativeSelect></Field>
-							<Field id="display-mode" label="Display size"><NativeSelect id="display-mode"><NativeSelectOption value="standard">360 × 640</NativeSelectOption><NativeSelectOption value="small">240 × 426 · fewer pixels</NativeSelectOption></NativeSelect></Field>
-							<Field id="graphics-mode" label="Graphics"><NativeSelect id="graphics-mode" defaultValue="webgl"><NativeSelectOption value="webgl">WebGL · default</NativeSelectOption><NativeSelectOption value="software">Software</NativeSelectOption></NativeSelect></Field>
-							<p id="graphics-message" className="hint" role="status">WebGL is on by default. You can turn it off using the Graphics setting. Hardware acceleration depends on your browser.</p>
-							<div className="space-y-2"><Label htmlFor="graphics-fallback" className="flex items-center gap-2"><Input id="graphics-fallback" type="checkbox" defaultChecked className="size-4 accent-primary shadow-none" />Allow software fallback</Label><p className="hint">If WebGL2 is unavailable, ask before using software graphics. Turning this off stops startup instead.</p></div>
+							<div className="flex items-center justify-between text-xs"><span className="text-muted-foreground">System image</span><span>Android 17 · ARM64</span></div>
+							<Field id="cpu-mode" label="CPU cores"><NativeSelect id="cpu-mode" defaultValue="2">{androidCpuCounts.map(count => <NativeSelectOption key={count} value={String(count)}>{count} {count === 1 ? 'core' : 'cores'}</NativeSelectOption>)}</NativeSelect></Field>
+							<Field id="display-mode" label="Display size"><NativeSelect id="display-mode" defaultValue="standard">{androidDisplayOptions.map(option => <NativeSelectOption key={option.id} value={option.id}>{option.label}</NativeSelectOption>)}</NativeSelect></Field>
+							<p className="hint">More cores use more host CPU. Full HD and QHD render more pixels and may reduce responsiveness.</p>
+							<Field id="graphics-mode" label="Graphics"><NativeSelect id="graphics-mode" defaultValue="webgl"><NativeSelectOption value="webgl">WebGL · default</NativeSelectOption></NativeSelect></Field>
+							<p id="graphics-message" className="hint" role="status">Android displays directly through virtio-gpu and WebGL2. Hardware acceleration depends on your browser.</p>
+
 							<Field id="compile-mode" label="Prepare built-in apps"><NativeSelect id="compile-mode"><NativeSelectOption value="off">Standard startup</NativeSelectOption><NativeSelectOption value="speed">Compile Settings, Launcher and SystemUI</NativeSelectOption></NativeSelect></Field>
 							<p id="performance-message" className="hint">Changing settings initializes Android again. App preparation can take tens of minutes; use at least 2 cores. Later software launches can reuse the saved startup.</p>
 						</Section>

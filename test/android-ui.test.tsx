@@ -28,7 +28,7 @@ test('all runtime controls exist, including closed settings panels', async () =>
 		expect(node?.constructor.name).toBe(constructor);
 	}
 	expect(document.querySelectorAll('[data-slot="button"]').length).toBeGreaterThan(10);
-	expect(document.querySelectorAll('[data-slot="input"]').length).toBe(7);
+	expect(document.querySelectorAll('[data-slot="input"]').length).toBe(6);
 	expect(document.querySelectorAll('[data-slot="native-select"]').length).toBe(9);
 	expect(document.getElementById('startup-eta')).toBeNull();
 });
@@ -138,39 +138,12 @@ test('device settings apply on connection, serialize edits, and stop sending aft
 	} finally { settings.disconnect(); localStorage.removeItem('undroid-device-settings-v1'); }
 });
 
-test('WebGL is selected initially and software fallback can be disabled', () => {
+test('direct Android requires WebGL and does not offer a Wayland software fallback', () => {
 	const graphics = document.getElementById('graphics-mode');
-	const fallback = document.getElementById('graphics-fallback');
-	if (!(graphics instanceof HTMLSelectElement) || !(fallback instanceof HTMLInputElement)) throw new Error('Missing graphics settings');
-	expect(graphics.value).toBe('webgl');
-	expect(fallback.type).toBe('checkbox');
-	expect(fallback.checked).toBe(true);
+	if (!(graphics instanceof HTMLSelectElement)) throw new Error('Missing graphics settings');
+	expect([...graphics.options].map(option => option.value)).toEqual(['webgl']);
+	expect(document.getElementById('graphics-fallback')).toBeNull();
 });
-
-test('missing-WebGL popup explains slowdown and returns the selected action', async () => {
-	const { requestSoftwareFallback, fallbackIsOpen } = await import('../pages/graphics-fallback');
-	for (const [label, expected] of [['Use software graphics', 'software'], ['Cancel', 'cancel'], ['Disable automatic fallback', 'disable']] as const) {
-		let decision: Promise<string> = Promise.resolve('unset');
-		await act(() => { decision = requestSoftwareFallback(new AbortController().signal); });
-		expect(fallbackIsOpen()).toBe(true);
-		expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain('noticeably slower');
-		await act(() => trigger(label).click());
-		expect(await decision).toBe(expected);
-		expect(fallbackIsOpen()).toBe(false);
-	}
-});
-
-test('stopping a session closes a pending fallback popup', async () => {
-	const { requestSoftwareFallback, fallbackIsOpen } = await import('../pages/graphics-fallback');
-	const controller = new AbortController();
-	let decision: Promise<string> = Promise.resolve('unset');
-	await act(() => { decision = requestSoftwareFallback(controller.signal); });
-	await act(() => controller.abort());
-	expect(await decision).toBe('cancel');
-	expect(fallbackIsOpen()).toBe(false);
-	expect(document.querySelector('[role="alertdialog"]')).toBeNull();
-});
-
 
 test('setup starts with a labeled mock preview and leaves the Android workspace hidden', () => {
 	expect(document.querySelector('main')?.getAttribute('aria-label')).toBe('Set up Android');
@@ -190,9 +163,25 @@ test('performance presets change actual controls, and advanced changes become cu
 		expect([cpu.value, display.value, graphics.value]).toEqual([cores, size, 'webgl']);
 		expect(radio.checked).toBe(true);
 	}
-	await act(() => { graphics.value = 'software'; graphics.dispatchEvent(new Event('change', { bubbles: true })); });
+	await act(() => { cpu.value = '8'; cpu.dispatchEvent(new Event('change', { bubbles: true })); });
 	expect(document.querySelectorAll('input[name="performance-preset"]:checked').length).toBe(0);
 	expect(document.querySelector('.preset-note')?.textContent).toContain('Custom configuration');
+});
+
+test('advanced settings offer eight cores and Full HD/QHD without changing the preset defaults', async () => {
+	const cpu = document.getElementById('cpu-mode'), display = document.getElementById('display-mode');
+	if (!(cpu instanceof HTMLSelectElement) || !(display instanceof HTMLSelectElement)) throw new Error('Missing configuration');
+	expect([...cpu.options].map(option => option.value)).toEqual(['1', '2', '4', '8']);
+	expect([...display.options].map(option => option.value)).toEqual(['small', 'standard', '1080p', '1440p']);
+	for (const resolution of ['1080p', '1440p']) {
+		await act(() => {
+			cpu.value = '8'; cpu.dispatchEvent(new Event('change', { bubbles: true }));
+			display.value = resolution; display.dispatchEvent(new Event('change', { bubbles: true }));
+		});
+		expect([cpu.value, display.value]).toEqual(['8', resolution]);
+		expect(document.querySelectorAll('input[name="performance-preset"]:checked').length).toBe(0);
+		expect(document.querySelector('.preset-note')?.textContent).toContain('Custom configuration');
+	}
 });
 
 test('local relay action fills the native network controls and the guide has executable setup commands', async () => {

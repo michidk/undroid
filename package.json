@@ -46,7 +46,8 @@
   },
   "scripts": {
     "build": "obuild",
-    "typecheck": "tsc -p .",
+    "typecheck": "tsc -p . && bun run check:js",
+    "check:js": "tsc -p kernel/tools",
     "test": "bun run typecheck && bun run check:pages && bun run test:block && bun run test:net && bun run test:tty && bun run test:http && bun run test:ws && bun run test:9p && bun run test:gl-gpu && bun run test:audio && bun run test:android-unit && bun run test:pages-ui",
     "test:block": "node --test test/block.test.ts",
     "test:net": "node --test test/net.test.ts",
@@ -56,7 +57,7 @@
     "test:ws": "node --test test/ws.test.ts",
     "test:kpatch": "node --test test/kpatch.test.ts",
     "test:profile": "node --test test/profile.test.ts",
-    "test:gl-gpu": "bun test test/gl-gpu.test.ts",
+    "test:gl-gpu": "bun test ./test/gl-gpu.test.ts",
     "test:audio": "node --test test/audio.test.ts",
     "android:prepare": "bash guest/android/prepare.sh",
     "android:probe": "node guest/android/probe.ts",
@@ -64,10 +65,10 @@
     "test:android": "node --test test/android.test.ts",
     "build:pages": "bun run build && bun scripts/build-pages.ts",
     "check:pages": "tsc -p pages/tsconfig.json && tsc -p scripts/tsconfig.json && tsc -p test/tsconfig.android-ui.json",
-    "test:pages": "node --test test/android-pages.test.ts",
+    "test:pages": "bun scripts/test-android-graphics.ts",
     "preview:pages": "bun scripts/serve-pages.ts",
     "build:pages-ui": "bun scripts/pages-ui.ts",
-    "test:pages-ui": "bun test test/android-ui.test.tsx test/android-pointer.test.mjs",
+    "test:pages-ui": "bun test ./test/android-ui.test.tsx ./test/android-direct-display.test.mjs",
     "test:android-graphics": "bun scripts/test-android-graphics.ts",
     "benchmark:android": "bun scripts/benchmark-android.ts",
     "test:android-compiled-cache": "bun scripts/test-android-compiled-cache.ts",
@@ -84,14 +85,12 @@
     "fzstd": "0.1.1",
     "obuild": "^0.4.45",
     "tailwindcss": "^4.3.5",
-    "typescript": "^7.0.2",
-    "wland": "0.1.0-261122-6617578"
+    "typescript": "^7.0.2"
   },
   "packageManager": "bun@1.4.4",
   "private": true,
   "patchedDependencies": {
-    "fzstd@0.1.1": "patches/fzstd@0.1.1.patch",
-    "wland@0.1.0-261122-6617578": "patches/wland-pointer-scale.patch"
+    "fzstd@0.1.1": "patches/fzstd@0.1.1.patch"
   },
   "dependencies": {
     "class-variance-authority": "^0.7.1",

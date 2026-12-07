@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT
+// Copyright (C) 2026 Michael Lohr <michael@lohr.dev>
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { verifyAndroidGraphics } from '../guest/android/graphics-verification.ts';
+
+const output = 'UNDROID_EGL=mesa\nUNDROID_GRALLOC=default\nUNDROID_DRM=virtio_gpu\nGLES: Mesa, virgl, OpenGL ES 3.2';
+test('native default gralloc shim requires an actual virgl renderer and virtio DRM driver', () => {
+	assert.deepEqual(verifyAndroidGraphics(output), { egl: 'mesa', gralloc: 'default', drm: 'virtio_gpu', compositor: 'GLES: Mesa, virgl, OpenGL ES 3.2' });
+	assert.throws(() => verifyAndroidGraphics(output.replace('virgl', 'llvmpipe')), /did not select virgl/);
+	assert.throws(() => verifyAndroidGraphics(output.replace('virtio_gpu', 'simpledrm')), /not virtio_gpu/);
+	assert.throws(() => verifyAndroidGraphics(output.replace('UNDROID_DRM=virtio_gpu\n', '')), /not virtio_gpu/);
+	assert.throws(() => verifyAndroidGraphics(output.replace('EGL=mesa', 'EGL=angle')), /Mesa\/GBM/);
+});

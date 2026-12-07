@@ -3,9 +3,9 @@
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createKernel } from '../../js/node.ts';
-import { startAndroidDisplay } from './display.ts';
+import { startAndroidDisplay, encodePNG } from './display.ts';
+import { clickAndroidHome } from './home-input.ts';
 import { prepareAndroidSettings } from './interaction.ts';
-import { encodePNG } from 'wland/headless';
 import { seedIdentity, readSeed, restoreSeed, saveSeed } from './seed.ts';
 import { installLocalApk, installApkUrl, openInstalledApp, FDROID } from './apk.ts';
 
@@ -15,14 +15,13 @@ const reports = resolve(process.env.ANDROID_REPORTS ?? `${root}/vendor/android/f
 const startedAt = performance.now();
 await mkdir(reports, { recursive: true });
 const kernel = process.env.ANDROID_KERNEL ?? resolve(root, 'vendor/android/unkernel.wasm');
-const cmdline = 'console=hvc0 rdinit=/init loglevel=7 printk.devkmsg=on androidboot.hardware=waydroid androidboot.selinux=permissive androidboot.serialno=unkernel';
+const cmdline = 'console=hvc0 rdinit=/init loglevel=7 printk.devkmsg=on androidboot.hardware=virtio kwinput.touch=1 -- androidboot.selinux=permissive androidboot.serialno=unkernel';
 const vm = await createKernel({
 	kernel, cmdline, memoryMiB: 2048, cpus: Number(process.env.ANDROID_CPUS ?? 1),
 	gpu: true, display: { width: 360, height: 640 },
 	net: process.env.ANDROID_WISP ? { kind: 'net', backend: { kind: 'wisp', servers: process.env.ANDROID_WISP } } : undefined,
 	disks: [
-		{ kind: 'file', path: process.env.ANDROID_SYSTEM_IMAGE ?? resolve(root, 'vendor/android/system/system.img'), readOnly: true },
-		{ kind: 'file', path: process.env.ANDROID_VENDOR_IMAGE ?? resolve(root, 'vendor/android/system/vendor.img'), readOnly: true },
+		{ kind: 'file', path: process.env.ANDROID_SYSTEM_IMAGE ?? resolve(root, 'vendor/android/web/system.erofs'), readOnly: true },
 	],
 	log: message => process.stderr.write(`${message}\n`),
 });
@@ -37,10 +36,10 @@ let writingDiagnostics = false;
 let androidLog = '';
 try {
 	const setupScript = await readFile(resolve(process.env.ANDROID_RUNTIME_DIR ?? import.meta.dirname, 'runtime.sh'), 'utf8');
-	const setup = await vm.exec('/bin/sh', ['-ec', setupScript], { env: { ANDROID_DISK_FORMAT: process.env.ANDROID_DISK_FORMAT ?? 'ext4' }, signal: AbortSignal.timeout(60000) });
+	const setup = await vm.exec('/bin/sh', ['-ec', setupScript], { env: { ANDROID_DISK_FORMAT: process.env.ANDROID_DISK_FORMAT ?? 'erofs' }, signal: AbortSignal.timeout(60000) });
 	await writeFile(`${reports}/mount.txt`, JSON.stringify(setup, null, 2));
 	if (setup.exitCode !== 0) throw new Error(`System image mount failed: ${setup.stderr}`);
-	const launcher = await vm.exec('/bin/sh', ['-ec', 'cat > /android/system/app/BrowserHome/BrowserHome.apk; chmod 644 /android/system/app/BrowserHome/BrowserHome.apk'], {
+	const launcher = await vm.exec('/bin/sh', ['-ec', 'mkdir -p /android/system/app/BrowserHome; cat > /android/system/app/BrowserHome/BrowserHome.apk; chmod 644 /android/system/app/BrowserHome/BrowserHome.apk'], {
 		input: await readFile(launcherPath), signal: AbortSignal.timeout(30000),
 	});
 	if (launcher.exitCode !== 0) throw new Error('Cannot install Browser Home in the Android system overlay');
@@ -53,7 +52,7 @@ try {
 	stage = 'display';
 	display = await startAndroidDisplay(vm, reports);
 	stage = 'init';
-	const init = await vm.spawn('/bin/unshare', ['-m', '-p', '-f', '--mount-proc=/android/proc', '/bin/sh', '-ec', await readFile(resolve(process.env.ANDROID_RUNTIME_DIR ?? import.meta.dirname, 'start-init.sh'), 'utf8')], { pty: false, env: display.env });
+	const init = await vm.spawn('/bin/unshare', ['-m', '-p', '-f', '--mount-proc=/android/proc', '/bin/sh', '-ec', await readFile(resolve(process.env.ANDROID_RUNTIME_DIR ?? import.meta.dirname, 'start-init.sh'), 'utf8')], { pty: false });
 	let initOutput = '';
 	const read = async (stream: ReadableStream<Uint8Array>) => {
 		for await (const bytes of stream) initOutput = (initOutput + new TextDecoder().decode(bytes)).slice(-4_000_000);
@@ -79,7 +78,7 @@ done`], { pty: false });
 			await writeFile(`${reports}/live-logcat.txt`, androidLog);
 			await writeFile(`${reports}/live-init.txt`, initOutput);
 			await writeFile(`${reports}/live-console.txt`, consoleOutput.slice(-96000));
-			if (display?.desktop.windows().length) await writeFile(`${reports}/live.png`, await encodePNG(display.desktop.screenshot()));
+			if (display) await writeFile(`${reports}/live.png`, encodePNG(await display.screenshot()));
 		})().catch(() => {}).finally(() => { writingDiagnostics = false; });
 	}, 30000);
 	const result = await Promise.race([
@@ -138,9 +137,7 @@ exit 1
 	if (home.exitCode !== 0 || !/^[\w.]+\/[\w.$]+$/.test(homeComponent)) throw new Error('Android has no resolvable Home activity');
 	const navigation = await vm.exec('/bin/nsenter', [...enter, '/system/bin/sh', '-ec', 'cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton; settings put secure navigation_mode 0'], { signal: AbortSignal.timeout(30000) });
 	if (navigation.exitCode !== 0) throw new Error(`Cannot enable three-button navigation: ${navigation.stderr}`);
-	const selectHome = await vm.exec('/bin/nsenter', [...enter, '/system/bin/sh', '-ec', "if ! cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | grep -q '^com.android.launcher3/'; then cmd package set-home-activity --user 0 com.android.launcher3/.uioverrides.QuickstepLauncher; fi"], { signal: AbortSignal.timeout(30000) });
-	if (selectHome.exitCode !== 0) throw new Error(`Cannot select Android launcher: ${selectHome.stderr}`);
-	const homePackage = 'com.android.launcher3';
+	const homePackage = homeComponent.split('/')[0]!;
 	const waitForActivity = async (packageName: string, name: string) => {
 		for (let i = 0; i < 30; i++) {
 			const current = await vm.exec('/bin/nsenter', [...enter, '/system/bin/dumpsys', 'activity', 'activities'], { signal: AbortSignal.timeout(15000) });
@@ -158,7 +155,12 @@ exit 1
 	await writeFile(`${reports}/launch-home.txt`, JSON.stringify(launchHome, null, 2));
 	await waitForActivity(homePackage, 'launcher');
 	for (let i = 0; i < 180; i++) {
-		const frame = display.desktop.screenshot();
+		const frame = await vm.readFrame();
+		if (!frame) {
+			if (i === 179) throw new Error('Home is resumed but no display frame arrived');
+			await new Promise(resolve => setTimeout(resolve, 1000));
+			continue;
+		}
 		let visiblePixels = 0;
 		for (let pixel = 0; pixel < frame.data.length; pixel += 4) {
 			if (frame.data[pixel]! > 16 || frame.data[pixel + 1]! > 16 || frame.data[pixel + 2]! > 16) visiblePixels++;
@@ -171,8 +173,8 @@ exit 1
 	const inputReady = await vm.exec('/bin/nsenter', [...enter, '/system/bin/sh', '-ec', `
 mkdir -p /data/local/tmp
 for i in $(seq 120); do
-	if dumpsys input | sed -n '/^  FocusedWindows:/,/^  FocusRequests:/p' | grep -q 'com.android.launcher3/' &&
-	   dumpsys -t 5 activity com.android.launcher3/.uioverrides.QuickstepLauncher > /data/local/tmp/android-launcher-ready &&
+	if dumpsys input | sed -n '/^  FocusedWindows:/,/^  FocusRequests:/p' | grep -Fq '${homePackage}/' &&
+	   dumpsys -t 5 activity ${homeComponent} > /data/local/tmp/android-launcher-ready &&
 	   grep -q 'View Hierarchy:' /data/local/tmp/android-launcher-ready &&
 	   ! grep -Eq 'FloatingIconView|FloatingWidgetView' /data/local/tmp/android-launcher-ready &&
 	   dumpsys window windows | sed -n '/WindowStateAnimator.*NavigationBar/,/mForceSeamlesslyRotate/p' | grep -q 'mDrawState=HAS_DRAWN' &&
@@ -186,7 +188,7 @@ echo 'Launcher is drawn but its UI thread is not responding' >&2
 exit 1`], { signal: AbortSignal.timeout(450000) });
 	await writeFile(`${reports}/launcher-input-ready.txt`, JSON.stringify(inputReady, null, 2));
 	if (inputReady.exitCode !== 0) throw new Error('Launcher has not become responsive; prepared data will not be exported');
-	const launcherFrame = display.desktop.screenshot();
+	const launcherFrame = await display.screenshot();
 	await writeFile(`${reports}/launcher.png`, await encodePNG(launcherFrame));
 	await writeFile(`${reports}/timing.json`, JSON.stringify({ launcherMs: Math.round(performance.now() - startedAt), cpus: vm.stats().cpus, preparedData: !!process.env.ANDROID_DATA_SEED }));
 	if (process.env.ANDROID_WISP) {
@@ -221,7 +223,7 @@ exit 1`], { signal: AbortSignal.timeout(450000) });
 					await writeFile(`${reports}/${label}-stack.txt`, stack.stdout + stack.stderr);
 				}
 				if (hierarchy.stdout.includes('View Hierarchy:')) {
-					const frame = apkDisplay.desktop.screenshot();
+					const frame = await apkDisplay.screenshot();
 					let changed = 0;
 					for (let p = 0; p < frame.data.length; p += 4) if (frame.data[p] !== launcherFrame.data[p] || frame.data[p + 1] !== launcherFrame.data[p + 1] || frame.data[p + 2] !== launcherFrame.data[p + 2]) changed++;
 					if (changed >= 10000) {
@@ -263,7 +265,7 @@ exit 1`], { signal: AbortSignal.timeout(450000) });
 			},
 		});
 		for (let i = 0; i < 180; i++) {
-			const frame = display.desktop.screenshot();
+			const frame = await display.screenshot();
 			let changedPixels = 0;
 			for (let pixel = 0; pixel < frame.data.length; pixel += 4) {
 				if (frame.data[pixel] !== launcherFrame.data[pixel] || frame.data[pixel + 1] !== launcherFrame.data[pixel + 1] || frame.data[pixel + 2] !== launcherFrame.data[pixel + 2]) changedPixels++;
@@ -272,27 +274,11 @@ exit 1`], { signal: AbortSignal.timeout(450000) });
 			if (i === 179) throw new Error('Settings is resumed but its display has not replaced Home');
 			await new Promise(resolve => setTimeout(resolve, 1000));
 		}
-		await writeFile(`${reports}/settings.png`, await encodePNG(display.desktop.screenshot()));
-		// Use an app control that is already visible; SystemUI's nav bar can arrive later.
-		// Waydroid updates its cursor position on motion, not the initial enter event.
-		display.desktop.pointerMove(180, 309);
-		display.desktop.click(180, 310);
-		let networkOpened = false;
-		for (let i = 0; i < 60; i++) {
-			const current = await vm.exec('/bin/nsenter', [...enter, '/system/bin/dumpsys', 'activity', 'activities'], { signal: AbortSignal.timeout(15000) });
-			await writeFile(`${reports}/network-after-pointer.txt`, JSON.stringify(current, null, 2));
-			if (current.stdout.split('\n').some(line => /(?:mResumedActivity|topResumedActivity)[:=]/.test(line) && line.includes('com.android.settings/.SubSettings'))) {
-				const page = await vm.exec('/bin/nsenter', [...enter, '/system/bin/dumpsys', '-t', '60', 'activity', 'com.android.settings/.SubSettings'], { signal: AbortSignal.timeout(90000) });
-				await writeFile(`${reports}/network-fragment.txt`, JSON.stringify(page, null, 2));
-				if (page.stdout.includes('NetworkDashboardFragment')) {
-					networkOpened = true;
-					break;
-				}
-			}
-			await new Promise(resolve => setTimeout(resolve, 1000));
-		}
-		if (!networkOpened) throw new Error('Wayland pointer click did not open the Network & internet activity');
-		await writeFile(`${reports}/input-verified.txt`, 'Wayland pointer click opened Network & internet from Settings.\n');
+		await writeFile(`${reports}/settings.png`, await encodePNG(await display.screenshot()));
+		if (!vm.evdev) throw new Error('Native Android input is unavailable');
+		clickAndroidHome({ evdev: vm.evdev });
+		await waitForActivity(homePackage, 'home-after-pointer');
+		await writeFile(`${reports}/input-verified.txt`, 'Native touchscreen Home click returned from Settings to Home.\n');
 	}
 } catch (error) {
 	console.error(`${stage}: ${error instanceof Error ? error.stack : error}`);

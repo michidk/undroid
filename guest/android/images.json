@@ -1,25 +1,22 @@
 {
   "_license": "SPDX-License-Identifier: MIT",
   "_copyright": "Copyright (C) 2026 Michael Lohr <michael@lohr.dev>",
-  "androidVersion": "13",
-  "distribution": "LineageOS 20 / Waydroid VANILLA",
+  "androidVersion": "17",
+  "distribution": "LineageOS 24.0 / lineage_virtio_arm64only",
   "architecture": "arm64",
-  "sources": {
-    "system": "https://ota.waydro.id/system/lineage/waydroid_arm64/VANILLA.json",
-    "vendor": "https://ota.waydro.id/vendor/waydroid_arm64/MAINLINE.json"
+  "format": "erofs",
+  "source": {
+    "repository": "https://github.com/Aditya1404Sal/unkernel",
+    "commit": "3be2ce27a1a8f9387bdd544e2172263b248574ac",
+    "url": "https://codeload.github.com/Aditya1404Sal/unkernel/tar.gz/3be2ce27a1a8f9387bdd544e2172263b248574ac",
+    "sha256": "3d8b9994892373ccef8e23107ce2b492abd2c33c522558c4e8e38e7d01323f1c"
   },
-  "images": {
-    "system": {
-      "filename": "lineage-20.0-20260927-VANILLA-waydroid_arm64-system.zip",
-      "url": "https://sourceforge.net/projects/waydroid/files/images/system/lineage/waydroid_arm64/lineage-20.0-20260927-VANILLA-waydroid_arm64-system.zip/download",
-      "sha256": "5fb8179ed4455f45919c5a2bfbfdd1591619295994ad321217f03bb1dcfc53a7",
-      "downloadBytes": 912267974
-    },
-    "vendor": {
-      "filename": "lineage-20.0-20261022-MAINLINE-waydroid_arm64-vendor.zip",
-      "url": "https://sourceforge.net/projects/waydroid/files/images/vendor/waydroid_arm64/lineage-20.0-20261022-MAINLINE-waydroid_arm64-vendor.zip/download",
-      "sha256": "89d5fb9a5c977adcc9fc7755483d3762c397b9c8579524f9d1df052b51c83fb3",
-      "downloadBytes": 147676229
-    }
+  "input": {
+    "url": "https://github.com/jqssun/android-lineage-qemu/releases/download/v2026.11.29/UTM-VM-lineage-24.0-20261129-jqssun-virtio_arm64only.zip",
+    "bytes": 1122574226,
+    "sha256": "a3f70a6fb2b354fe15a18daeaaeae55617d0436c5e4a1e40b710adf51fcc2480",
+    "member": "LineageOS_on_arm64.utm/Data/vda.qcow2",
+    "memberBytes": 2230714368,
+    "memberSha256": "f65e2a3b878b211d6dacec4a18398cc791d8a411c9a82446c9a61f6f9c3627ef"
   }
 }
