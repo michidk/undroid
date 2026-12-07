@@ -26,3 +26,16 @@ origin = 'https://git.kernel.org/pub/scm/linux/kernel/git/xiang/erofs-utils.git/
 mirror = 'https://github.com/erofs/erofs-utils/archive/refs/tags/v'
 assert origin in source or mirror in source, 'Unexpected erofs-utils source URL'
 pins.write_text(source.replace(origin, mirror))
+
+# Keep the WebView-based FOSS Browser; the additional Fennec payload exceeds the Pages budget.
+android = Path(sys.argv[1]) / 'guest/distro/android'
+pins = android / 'pins.sh'
+source = pins.read_text()
+source = '\n'.join(line for line in source.splitlines() if not line.lstrip().startswith('"org.mozilla.fennec_fdroid_')) + '\n'
+source = source.replace('ANDROID_APPS_LIBS=(org.mozilla.fennec_fdroid)', 'ANDROID_APPS_LIBS=()')
+assert 'ANDROID_APPS_LIBS=()' in source, 'Unexpected Android native app list'
+pins.write_text(source)
+edits = android / 'apk-edits'
+edits.write_text('\n'.join(line for line in edits.read_text().splitlines() if not line.startswith('product/app/org.mozilla.fennec_fdroid/')) + '\n')
+provision = android / 'rootfs/usr/lib/kw-android/provision.sh'
+provision.write_text(provision.read_text().replace('cmd role add-role-holder $r org.mozilla.fennec_fdroid', 'cmd role add-role-holder $r de.baumann.browser'))

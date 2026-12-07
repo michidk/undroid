@@ -45,8 +45,19 @@ with tempfile.TemporaryDirectory() as temporary:
     pins = root / 'guest/tools/pins.sh'
     pins.parent.mkdir(parents=True)
     pins.write_text('EROFS_UTILS_URL="https://git.kernel.org/pub/scm/linux/kernel/git/xiang/erofs-utils.git/snapshot/erofs-utils-$EROFS_UTILS_VERSION.tar.gz"\nEROFS_UTILS_SHA256=original-pin\n')
+    android = root / 'guest/distro/android'
+    app_pins = android / 'pins.sh'
+    app_pins.write_text('ANDROID_APPS=(\n"org.fossify.math_10.apk math-pin"\n"org.mozilla.fennec_fdroid_1600120.apk fennec-pin"\n)\nANDROID_APPS_LIBS=(org.mozilla.fennec_fdroid)\n')
+    edits = android / 'apk-edits'
+    edits.write_text('product/app/webview/webview.apk webview-pin edits\nproduct/app/org.mozilla.fennec_fdroid/org.mozilla.fennec_fdroid.apk fennec-pin edits\n')
+    provision = android / 'rootfs/usr/lib/kw-android/provision.sh'
+    provision.parent.mkdir(parents=True)
+    provision.write_text('cmd role add-role-holder $r org.mozilla.fennec_fdroid\n')
     for _ in range(2):
         subprocess.run([sys.executable, str(publish.with_name('adapt-source.py')), str(root)], check=True)
+    assert app_pins.read_text() == 'ANDROID_APPS=(\n"org.fossify.math_10.apk math-pin"\n)\nANDROID_APPS_LIBS=()\n'
+    assert edits.read_text() == 'product/app/webview/webview.apk webview-pin edits\n'
+    assert provision.read_text() == 'cmd role add-role-holder $r de.baumann.browser\n'
     assert rc.read_text() == 'on post-fs-data\n'
     assert pins.read_text() == 'EROFS_UTILS_URL="https://github.com/erofs/erofs-utils/archive/refs/tags/v$EROFS_UTILS_VERSION.tar.gz"\nEROFS_UTILS_SHA256=original-pin\n'
 print('Pinned source adaptation checks passed')
