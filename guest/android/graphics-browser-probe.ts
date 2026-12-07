@@ -15,7 +15,7 @@ import { exportBrowserSeed } from './browser-seed.ts';
 import { parseNetworkSettings } from '../../pages/network.ts';
 import type { KernelHandle } from '../../js/web.ts';
 
-const state: { stage: string; started: number; log: string; error?: string; guest?: Awaited<ReturnType<typeof inspectAndroidGraphics>>; exit?: Pick<Awaited<KernelHandle['exited']>, 'code' | 'kind' | 'reason'>; vm?: KernelHandle; desktop?: Awaited<ReturnType<typeof createDirectDisplay>>; exec?: (command: string, input?: Uint8Array) => Promise<string>; android?: string } = {
+const state: { stage: string; started: number; log: string; command?: { line: string; started: number }; error?: string; guest?: Awaited<ReturnType<typeof inspectAndroidGraphics>>; exit?: Pick<Awaited<KernelHandle['exited']>, 'code' | 'kind' | 'reason'>; vm?: KernelHandle; desktop?: Awaited<ReturnType<typeof createDirectDisplay>>; exec?: (command: string, input?: Uint8Array) => Promise<string>; android?: string } = {
 	stage: 'starting', started: performance.now(), log: '',
 };
 Object.assign(window, { androidGraphicsProbe: state });
@@ -73,7 +73,7 @@ const note = (stage: string) => {
 };
 const heartbeat = reporting ? setInterval(() => {
 	void publish({ stage: state.stage, elapsedMs: performance.now() - state.started,
-		gpu: state.vm?.gl?.stats.gpu });
+		gpu: state.vm?.gl?.stats.gpu, command: state.command, guest: state.guest, log: state.log.slice(-8000) });
 }, 30000) : undefined;
 const signal = AbortSignal.timeout(900000);
 const graphics = new URLSearchParams(location.search).get('graphics') ?? 'gbm';
@@ -97,7 +97,10 @@ try {
 	});
 	void vm.exited.then(({ code, kind, reason }) => { state.exit = { code, kind, reason }; });
 	const exec = async (command: string, input?: Uint8Array) => {
+		state.command = { line: command.trim().split('\n')[0]?.slice(0, 200) ?? '', started: performance.now() };
+		await publish({ stage: state.stage, command: state.command, gpu: vm.gl?.stats.gpu, guest: state.guest, log: state.log.slice(-8000) });
 		const result = await vm.exec('/bin/sh', ['-ec', command], { input, signal, env: { ANDROID_DISK_FORMAT: 'erofs' } });
+		state.command = undefined;
 		if (result.exitCode) throw new Error(result.stderr || result.stdout || command);
 		return result.stdout;
 	};

@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, sep } from 'node:path';
+import { watchChromium } from './android-browser-health.ts';
 import { receiveBrowserSeed } from './android-seed-upload.ts';
 import { parseBootAssets } from '../pages/boot-assets.ts';
 
@@ -83,7 +84,7 @@ if (compiledDirectory) query.set('compiled', '1');
 if (process.env.ANDROID_GRAPHICS_PROFILE === '1') query.set('profile', '1');
 const profile = await mkdtemp(`${tmpdir()}/undroid-graphics-`);
 const chrome = spawn(browser, [
-	'--headless', '--no-sandbox', '--no-first-run', '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
+	'--headless', '--no-sandbox', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--no-first-run', '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
 	'--use-angle=swiftshader', '--enable-unsafe-swiftshader', `--user-data-dir=${profile}`,
 	`http://127.0.0.1:${server.port}/experiments/graphics.html?${query}`,
 ], { detached: true, stdio: ['ignore', 'ignore', 'pipe'] });
@@ -93,16 +94,18 @@ const exited = new Promise<never>((_, reject) => {
 	chrome.on('error', reject);
 	chrome.on('exit', (code, signal) => reject(new Error(`Browser exited before reporting: ${code ?? signal}`)));
 });
+const health = watchChromium(profile, reports);
 let timer: ReturnType<typeof setTimeout> | undefined;
 try {
-	const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Android GPU integration exceeded 15 minutes')), 900000); });
-	const value = await Promise.race([report, exited, timeout]);
+	const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Android GPU integration exceeded its 15-minute budget and report grace')), 930000); });
+	const value = await Promise.race([report, exited, health.failed, timeout]);
 
 	await writeFile(`${reports}/result.json`, JSON.stringify(value, null, 2));
 	if (!value || typeof value !== 'object' || !('ok' in value) || value.ok !== true) throw new Error('Android GPU integration failed; inspect result.json');
 	console.log('PASS: Android Mesa/virgl frames, Settings input, stock Home, local APK installation and guest HTTPS through WISP. Host uses SwiftShader; this is a correctness check.');
 } finally {
 	clearTimeout(timer);
+	await health.stop();
 	if (chrome.pid) { try { process.kill(-chrome.pid, 'SIGKILL'); } catch { /* Already exited. */ } }
 	await writeFile(`${reports}/browser.log`, stderr);
 	await server.stop(true);

@@ -48,7 +48,7 @@
     "build": "obuild",
     "typecheck": "tsc -p . && bun run check:js",
     "check:js": "tsc -p kernel/tools",
-    "test": "bun run typecheck && bun run check:pages && bun run test:block && bun run test:net && bun run test:tty && bun run test:http && bun run test:ws && bun run test:9p && bun run test:gl-gpu && bun run test:audio && bun run test:android-unit && bun run test:pages-ui",
+    "test": "bun run typecheck && bun run check:pages && bun run test:block && bun run test:net && bun run test:tty && bun run test:http && bun run test:ws && bun run test:9p && bun run test:gl-gpu && bun run test:audio && bun run test:android-unit && bun run test:pages-ui && bun test ./test/android-browser-health.test.mjs",
     "test:block": "node --test test/block.test.ts",
     "test:net": "node --test test/net.test.ts",
     "test:tty": "node --test test/tty.test.ts",
