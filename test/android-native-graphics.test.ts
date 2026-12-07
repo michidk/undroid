@@ -20,3 +20,9 @@ test('an unset gralloc property selects the native default only with virgl and v
     assert.throws(() => verifyAndroidGraphics(output.replace('GRALLOC=default', 'GRALLOC=').replace('virgl', 'llvmpipe')), /did not select virgl/);
     assert.throws(() => verifyAndroidGraphics(output.replace('GRALLOC=default', 'GRALLOC=').replace('virtio_gpu', 'simpledrm')), /not virtio_gpu/);
 });
+
+test('native transport can prove its DRM driver through the kernel initialization record', () => {
+    const native = output.replace('UNDROID_DRM=virtio_gpu\n', '') + '\n[    0.041550] [drm] Initialized virtio_gpu 0.1.0 for kwvirtio.0 on minor 0\n';
+    assert.equal(verifyAndroidGraphics(native).drm, 'virtio_gpu');
+    assert.throws(() => verifyAndroidGraphics(native.replace('Initialized virtio_gpu', 'Initialized simpledrm')), /not virtio_gpu/);
+});

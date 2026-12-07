@@ -16,6 +16,8 @@ for path in /android/usr/local/sbin/kw-init /android/system/bin/init; do
 done
 [ -f /android/vendor/apex/com.android.hardware.graphics.composer.drm_hwcomposer_upstream.apex ] || { echo 'Missing DRM composer APEX' >&2; exit 1; }
 [ -c /dev/dri/card0 ] || { echo 'Missing native virtio-gpu DRM device' >&2; exit 1; }
+# Preserve actual driver identity before Android logging can wrap the kernel ring.
+dmesg | grep -F '[drm] Initialized virtio_gpu ' > /tmp/android-drm-init.log
 # InputReader consumes real evdev nodes created by kwinput and ueventd.
 [ -c /dev/input/event0 ] || { echo 'Missing native evdev devices' >&2; exit 1; }
 mkdir -p /android/system/app/BrowserHome

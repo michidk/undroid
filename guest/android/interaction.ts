@@ -54,7 +54,18 @@ echo 'Android did not respond to the navigation-bar Home click' >&2; exit 1`);
 
 /** Resolve the image's launcher rather than assuming a release-specific class name. */
 export async function resolveAndroidHome({ exec, android }: AndroidCommands): Promise<string> {
-	const output = await exec(`${android}cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME`);
+	const query = `${android}cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME`;
+	let output = await exec(query);
+	if (/com\.android\.settings\/[^\n]*FallbackHome\s*$/.test(output)) {
+		output = await exec(`for i in $(seq 180); do
+ component=$(${query} | tail -1)
+ case "$component" in
+ com.android.settings/*FallbackHome) sleep .5 ;;
+ *) printf '%s\\n' "$component"; exit 0 ;;
+ esac
+done
+echo 'Android stock launcher is not ready' >&2; exit 1`);
+	}
 	const component = output.trim().split('\n').at(-1) ?? '';
 	if (!/^[\w.]+\/[\w.$]+$/.test(component)) throw new Error('Android has no resolvable Home activity');
 	if (component.startsWith('com.android.settings/') && component.endsWith('FallbackHome')) throw new Error('Android stock launcher is not ready');
