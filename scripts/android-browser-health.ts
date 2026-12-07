@@ -11,16 +11,18 @@ export function watchChromium(profile: string, reports: string) {
 	let rejectFailure: (error: Error) => void = () => {};
 	const failed = new Promise<never>((_, reject) => { rejectFailure = reject; });
 	const connecting = (async () => {
-		for (let attempt = 0; attempt < 200 && !stopped; attempt++) {
+		while (!stopped) {
 			let endpoint: string;
 			try { endpoint = await readFile(`${profile}/DevToolsActivePort`, 'utf8'); }
 			catch { await new Promise(resolve => setTimeout(resolve, 100)); continue; }
 			const [port, path] = endpoint.trim().split('\n');
-			if (!port || !/^[0-9]+$/.test(port) || Number(port) < 1 || Number(port) > 65535 || !path?.startsWith('/devtools/browser/')) throw new Error('Invalid Chromium debugging endpoint');
+			if (!port || !/^[0-9]+$/.test(port) || Number(port) < 1 || Number(port) > 65535 || !path?.startsWith('/devtools/browser/')) {
+				await new Promise(resolve => setTimeout(resolve, 100)); continue;
+			}
 			socket = new WebSocket(`ws://127.0.0.1:${port}${path}`);
 			socket.addEventListener('open', () => socket?.send(JSON.stringify({ id: 1, method: 'Target.setDiscoverTargets', params: { discover: true } })));
-			socket.addEventListener('error', () => { if (!stopped) rejectFailure(new Error('Chromium debugging connection failed')); });
-			socket.addEventListener('close', () => { if (!stopped) rejectFailure(new Error('Chromium debugging connection closed')); });
+			socket.addEventListener('error', () => { if (!stopped) events.push('Chromium debugging connection failed'); });
+			socket.addEventListener('close', () => { if (!stopped) events.push('Chromium debugging connection closed'); });
 			socket.addEventListener('message', event => {
 				if (typeof event.data !== 'string') return;
 				let value: unknown;
@@ -32,8 +34,7 @@ export function watchChromium(profile: string, reports: string) {
 			});
 			return;
 		}
-		if (!stopped) throw new Error('Chromium did not publish its debugging endpoint');
-	})().catch(error => rejectFailure(error instanceof Error ? error : new Error(String(error))));
+	})().catch(error => { events.push(String(error)); });
 	const sample = async () => {
 		if (process.platform !== 'linux') return;
 		const processList = Bun.spawn(['ps', '-eo', 'pid,ppid,pcpu,rss,wchan:28,comm', '--sort=-rss'], { stdout: 'pipe', stderr: 'ignore' });
