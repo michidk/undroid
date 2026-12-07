@@ -22,7 +22,9 @@ size check. It uses the image's native DRM composer,
 Mesa virgl and minigbm. No Wayland service, compositor or input FIFO is added.
 The upstream recipe and files retain their GPL and contributor attribution.
 
-`adapt-source.py` removes the upstream optional kwtty service. Undroid's
+`adapt-source.py` removes the upstream optional kwtty service and selects the
+byte-identical GitHub mirror of erofs-utils. Its pinned checksum is unchanged;
+kernel.org returned empty HTTP 200 responses on the CI runner. Undroid's
 bootstrap and control server continue outside Android's private mount/PID
 namespace. Android's `kw-init` starts `init selinux_setup`, which loads the
 image's SELinux policy before its second stage. The parent installs

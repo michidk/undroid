@@ -35,3 +35,18 @@ with tempfile.TemporaryDirectory() as temporary:
     assert b'differs from its verified build manifest' in result.stderr
     assert (output / 'system.erofs').read_bytes() == payload
 print('Android publication checks passed')
+
+# Adaptation must preserve the tool pin and tolerate a prepared source tree.
+with tempfile.TemporaryDirectory() as temporary:
+    root = Path(temporary)
+    rc = root / 'guest/distro/android/rootfs/system/etc/init/zz-kw-android.rc'
+    rc.parent.mkdir(parents=True)
+    rc.write_text("service kwtty /usr/bin/kwbox tty serve\n    seclabel u:r:shell:s0\n    user root\n    group root\n    disabled\n\non post-fs-data\n    start kwtty\n")
+    pins = root / 'guest/tools/pins.sh'
+    pins.parent.mkdir(parents=True)
+    pins.write_text('EROFS_UTILS_URL="https://git.kernel.org/pub/scm/linux/kernel/git/xiang/erofs-utils.git/snapshot/erofs-utils-$EROFS_UTILS_VERSION.tar.gz"\nEROFS_UTILS_SHA256=original-pin\n')
+    for _ in range(2):
+        subprocess.run([sys.executable, str(publish.with_name('adapt-source.py')), str(root)], check=True)
+    assert rc.read_text() == 'on post-fs-data\n'
+    assert pins.read_text() == 'EROFS_UTILS_URL="https://github.com/erofs/erofs-utils/archive/refs/tags/v$EROFS_UTILS_VERSION.tar.gz"\nEROFS_UTILS_SHA256=original-pin\n'
+print('Pinned source adaptation checks passed')

@@ -18,3 +18,11 @@ if block in source:
     source = source.replace(block, '').replace('    start kwtty\n', '')
     path.write_text(source)
 assert 'kwtty' not in source, 'Unexpected upstream tty service definition'
+
+# GitHub serves the same pinned tarball; kernel.org sometimes returns an empty 200 response on CI.
+pins = Path(sys.argv[1]) / 'guest/tools/pins.sh'
+source = pins.read_text()
+origin = 'https://git.kernel.org/pub/scm/linux/kernel/git/xiang/erofs-utils.git/snapshot/erofs-utils-'
+mirror = 'https://github.com/erofs/erofs-utils/archive/refs/tags/v'
+assert origin in source or mirror in source, 'Unexpected erofs-utils source URL'
+pins.write_text(source.replace(origin, mirror))
