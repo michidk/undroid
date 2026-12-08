@@ -77,7 +77,11 @@ input)
  echo '  mDrawState=${draw}'
  echo '  mForceSeamlesslyRotate=false'
  ;;
-'-t 5 activity top') printf 'ACTIVITY com.android.settings/.Settings\\n View Hierarchy:\\n' ;;
+'-t 5 activity top')
+ if [ ! -e provisioned ]; then rm -f settings-active; touch provisioned; fi
+ if [ -e settings-active ]; then app=com.android.settings/.Settings; else app=com.android.launcher3/.uioverrides.QuickstepLauncher; fi
+ printf 'ACTIVITY %s\\n View Hierarchy:\\n' "$app"
+ ;;
 '-t 10 activity service com.android.systemui/.SystemUIService --list') echo 'Dump took 1ms' ;;
 'activity activities') echo 'topResumedActivity: com.android.launcher3/.uioverrides.QuickstepLauncher' ;;
 '-t 5 activity com.android.launcher3/.uioverrides.QuickstepLauncher') echo ' View Hierarchy:' ;;

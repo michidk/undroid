@@ -7,13 +7,18 @@ export async function prepareAndroidSettings({ exec, android }: AndroidCommands)
 	await exec(`${android}am start -W -a android.settings.SETTINGS > /tmp/android-settings-warm
 for i in $(seq 30); do
 	${android}dumpsys -t 5 activity top > /tmp/android-settings-ready
+	${android}dumpsys input > /tmp/android-settings-input-ready
 	if grep -q 'ACTIVITY com.android.settings/' /tmp/android-settings-ready &&
 	   grep -q 'View Hierarchy:' /tmp/android-settings-ready &&
-	   ${android}dumpsys input | sed -n '/^  FocusedWindows:/,/^  FocusRequests:/p' | grep -q 'com.android.settings/'; then exit 0; fi
+	   sed -n '/^  FocusedWindows:/,/^  FocusRequests:/p' /tmp/android-settings-input-ready | grep -q 'com.android.settings/'; then exit 0; fi
+	if ! sed -n '/^  FocusedWindows:/,/^  FocusRequests:/p' /tmp/android-settings-input-ready | grep -q 'com.android.settings/'; then
+		${android}am start -W -a android.settings.SETTINGS > /tmp/android-settings-warm
+	fi
 	sleep .1
 done
-cat /tmp/android-settings-warm /tmp/android-settings-ready >&2
-${android}dumpsys input >&2
+head -40 /tmp/android-settings-warm >&2
+grep -E 'ACTIVITY|View Hierarchy:|mResumedActivity|topResumedActivity' /tmp/android-settings-ready | head -40 >&2
+sed -n '/^  FocusedWindows:/,/^  FocusRequests:/p' /tmp/android-settings-input-ready >&2
 echo 'Settings did not finish preparing its UI' >&2; exit 1`);
 }
 
