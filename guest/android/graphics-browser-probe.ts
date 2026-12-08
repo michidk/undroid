@@ -80,6 +80,12 @@ const graphics = new URLSearchParams(location.search).get('graphics') ?? 'gbm';
 if (graphics !== 'gbm') throw new Error('Unknown graphics experiment');
 const base = new URL('/', location.href);
 const asset = (path: string) => new URL(path, base).href;
+const capture = async (name: 'before' | 'after') => {
+    const canvas = state.desktop?.canvas;
+    if (!reporting || !canvas) return;
+    const picture = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'));
+    if (picture) await fetch(`/__android_graphics_capture?name=${name}`, { method: 'POST', body: picture }).catch(() => {});
+};
 try {
 	const sdk: typeof import('../../js/web.ts') = await import(/* @vite-ignore */ asset('runtime/web.mjs'));
 	const boot = parseBootAssets(await (await fetch(asset('android/boot.json'))).json());
@@ -177,6 +183,7 @@ ${android}am start -a android.intent.action.MAIN -c android.intent.category.HOME
 		home: async () => {
 			navigation = { display: desktop.canvas.getBoundingClientRect().toJSON(), input: await exec(`${android}dumpsys input | head -220`) };
 			await publish({ stage: 'Home input diagnostics', navigation });
+			await capture('before');
 			if (!vm.evdev) throw new Error('Native Android input is unavailable');
 			clickAndroidHome({ evdev: vm.evdev, height: config.height, density: config.density });
 		},
@@ -241,6 +248,7 @@ cat /tmp/undroid-network-check >&2; exit 1`);
 		config, startupReadyMs, compiledVerification, benchmark, apk: { packageName: installed, path: fixturePath.trim() }, network: { https200: true, log: networkLog }, seedExported: parameters.get('exportSeed') === '1', preparedSeed: !!boot.seed, performance: performanceReport, guest: finalGuest, interaction, host: vm.gl?.status, gpu: vm.gl?.stats.gpu, transport: desktop.stats });
 	if (reporting) { state.desktop?.dispose(); await vm.stop(); }
 } catch (cause) {
+	await capture('after');
 	state.error = String(cause).slice(-16000); note('Failed: Android browser verification');
 	await publish({ stage: state.stage, error: state.error, command: state.command, guest: state.guest, gpu: state.vm?.gl?.stats.gpu });
 	try { await collectPerformance(); } catch (error) { performanceReport = { error: String(error) }; }
