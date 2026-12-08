@@ -276,7 +276,7 @@ exit 1`], { signal: AbortSignal.timeout(450000) });
 		}
 		await writeFile(`${reports}/settings.png`, await encodePNG(await display.screenshot()));
 		if (!vm.evdev) throw new Error('Native Android input is unavailable');
-		clickAndroidHome({ evdev: vm.evdev });
+		await clickAndroidHome({ evdev: vm.evdev });
 		await waitForActivity(homePackage, 'home-after-pointer');
 		await writeFile(`${reports}/input-verified.txt`, 'Native touchscreen Home click returned from Settings to Home.\n');
 	}

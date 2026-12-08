@@ -761,7 +761,7 @@ exit 1`);
 							exec: command => exec(command, undefined, inputSignal), android: `nsenter -t ${namespace} -m -p /system/bin/`,
 							home: () => {
 								if (!instance.evdev) throw new Error('Android input device is unavailable');
-								clickAndroidHome({ evdev: instance.evdev, height: config.height, density: config.density });
+								return clickAndroidHome({ evdev: instance.evdev, height: config.height, density: config.density });
 							},
 						});
 					} catch (cause) {

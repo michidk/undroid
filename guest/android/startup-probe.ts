@@ -93,7 +93,7 @@ cat /tmp/android-systemui-ready; exit 1`);
 	console.log('Launcher ready; preparing Settings and testing Home input');
 	const home = () => {
 		if (!vm.evdev) throw new Error('Native Android input is unavailable');
-		clickAndroidHome({ evdev: vm.evdev });
+		return clickAndroidHome({ evdev: vm.evdev });
 	};
 	const preparation = await prepareAndroidInteraction({ exec, android, home });
 	console.log(`Prepared interaction: Settings ${(preparation.settingsMs / 1000).toFixed(2)}s, real Home click ${(preparation.homeMs / 1000).toFixed(2)}s`);
@@ -134,7 +134,7 @@ cat /tmp/android-systemui-ready; exit 1`);
 	console.log(`Settings pointer click drew in ${(settingsClickMs / 1000).toFixed(2)}s after HTTP restore`);
 
 	await exec(`for i in $(seq 60); do ${android}dumpsys window windows | sed -En '/WindowStateAnimator.*(NavigationBar|Taskbar)/,/mForceSeamlesslyRotate/p' | grep -q 'mDrawState=HAS_DRAWN' && exit 0; sleep 1; done; exit 1`);
-	home();
+	await home();
 	await exec(`for i in $(seq 90); do ${android}dumpsys activity activities | grep topResumedActivity | grep -Fq '${homePackage}/' && exit 0; sleep 1; done; exit 1`);
 	await homeReady();
 	console.log('Actual navigation-bar Home click returned to the stock launcher');

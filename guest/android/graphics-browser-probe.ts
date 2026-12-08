@@ -195,7 +195,7 @@ ${android}am start -a android.intent.action.MAIN -c android.intent.category.HOME
 			await publish({ stage: 'Home input diagnostics', navigation });
 			await capture('before');
 			if (!vm.evdev) throw new Error('Native Android input is unavailable');
-			clickAndroidHome({ evdev: vm.evdev, height: config.height, density: config.density });
+			await clickAndroidHome({ evdev: vm.evdev, height: config.height, density: config.density });
 		},
 	});
 	Object.assign(state, { guest, interaction, host: vm.gl?.status, transport: desktop.stats });
@@ -249,7 +249,7 @@ cat /tmp/undroid-network-check >&2; exit 1`);
 	// Return through the same Settings/Home check before quiescing the disposable build VM.
 	await prepareAndroidInteraction({ exec, android, home: () => {
 		if (!vm.evdev) throw new Error('Native Android input is unavailable');
-		clickAndroidHome({ evdev: vm.evdev, height: config.height, density: config.density });
+		return clickAndroidHome({ evdev: vm.evdev, height: config.height, density: config.density });
 	} });
 	const finalGuest = await inspectAndroidGraphics(command => exec(command), `nsenter -t ${namespace} -m -p /system/bin/`);
 	if (vm.gl?.stats.gpu?.errors || vm.gl?.stats.gpu?.glErrors) throw new Error('GPU errors or missed frames during interaction');

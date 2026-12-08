@@ -88,7 +88,7 @@ ANDROID_UI_DUMP`);
 	};
 	const home = async () => {
 		const before = pixels(content), started = performance.now();
-		clickAndroidHome({ evdev, height: canvas.height, density: canvas.width * 160 / 360 });
+		await clickAndroidHome({ evdev, height: canvas.height, density: canvas.width * 160 / 360 });
 		const response = await changed(before, content, started);
 		await exec(`for i in $(seq 40); do
 if ${android}dumpsys activity activities | grep topResumedActivity | grep -Fq '${homePackage}/' && ${android}dumpsys -t 5 activity ${homeComponent} | grep -q 'View Hierarchy:'; then exit 0; fi
