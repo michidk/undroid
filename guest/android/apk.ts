@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Michael Lohr <michael@lohr.dev>
-import type { KernelHandle } from '../../js/core/instance.ts';
+import { apkUrl } from './apk-url.ts';
+import type { ExecResult } from '../../js/core/tty.ts';
 
 export const FDROID = {
 	name: 'F-Droid 2.0.3',
@@ -9,16 +10,9 @@ export const FDROID = {
 	sha256: 'dac55a0d17b1edf7e7286b48cfbd70c7c52fbb32a00af062c68830a437c47959',
 };
 export interface ApkSession {
-	vm: Pick<KernelHandle, 'exec'>;
+	vm: { exec: (file: string, args: readonly string[], options: { signal: AbortSignal; input?: Uint8Array }) => Promise<Pick<ExecResult<string>, 'exitCode' | 'stdout' | 'stderr'>> };
 	namespace: string;
 	signal: AbortSignal;
-}
-
-export function apkUrl(value: string): string {
-	let url: URL;
-	try { url = new URL(value); } catch { throw new Error('Enter a complete HTTPS URL to an APK.'); }
-	if (url.protocol !== 'https:' || url.username || url.password || url.hash) throw new Error('APK links must use HTTPS without credentials or a fragment.');
-	return url.href;
 }
 
 export function validateApk(bytes: Uint8Array): void {
@@ -26,6 +20,7 @@ export function validateApk(bytes: Uint8Array): void {
 }
 
 async function android(session: ApkSession, file: string, args: string[], input?: Uint8Array): Promise<string> {
+	session.signal.throwIfAborted();
 	if (!/^[1-9][0-9]*$/.test(session.namespace)) throw new Error('Android installation namespace is unavailable.');
 	const result = await session.vm.exec('/bin/nsenter', ['-t', session.namespace, '-m', '-p', file, ...args], {
 		input, signal: AbortSignal.any([session.signal, AbortSignal.timeout(300000)]),
@@ -61,14 +56,14 @@ export async function installLocalApk(session: ApkSession, bytes: Uint8Array): P
 	return installedPackage(session, before);
 }
 
-type DownloadStatus = { state: 'downloading'; bytes: number } | { state: 'complete'; bytes: number; sha256: string } | { state: 'failed'; message: string };
+type DownloadStatus = { state: 'downloading'; bytes: number } | { state: 'complete'; bytes: number; sha256: string; packageName: string } | { state: 'failed'; message: string };
 export function downloadStatus(text: string): DownloadStatus {
 	const value: unknown = JSON.parse(text);
 	if (!value || typeof value !== 'object' || !('state' in value)) throw new Error('Invalid Android download status.');
 	if (value.state === 'failed' && 'message' in value && typeof value.message === 'string') return { state: 'failed', message: value.message };
 	if (!('bytes' in value) || typeof value.bytes !== 'number' || !Number.isSafeInteger(value.bytes) || value.bytes < 0) throw new Error('APK download has invalid progress.');
 	if (value.state === 'downloading') return { state: 'downloading', bytes: value.bytes };
-	if (value.state === 'complete' && value.bytes > 0 && 'sha256' in value && typeof value.sha256 === 'string' && /^[a-f0-9]{64}$/.test(value.sha256)) return { state: 'complete', bytes: value.bytes, sha256: value.sha256 };
+	if (value.state === 'complete' && value.bytes > 0 && 'sha256' in value && typeof value.sha256 === 'string' && /^[a-f0-9]{64}$/.test(value.sha256) && 'packageName' in value && typeof value.packageName === 'string' && /^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+$/.test(value.packageName)) return { state: 'complete', bytes: value.bytes, sha256: value.sha256, packageName: value.packageName };
 	throw new Error('Invalid Android download status.');
 }
 
@@ -91,10 +86,10 @@ export async function installApkUrl(session: ApkSession, source: string, onProgr
 				if (current.state === 'complete') {
 					if (url === FDROID.url && current.sha256 !== FDROID.sha256) throw new Error('The F-Droid download does not match the pinned release checksum.');
 					onProgress('Installing APK in Android…');
-					const before = await packages(session);
 					const output = await android(session, '/system/bin/pm', ['install', '-r', '-t', `${base}.apk`]);
 					if (!/^Success\s*$/m.test(output)) throw new Error(output || 'Android did not confirm APK installation.');
-					return installedPackage(session, before);
+					if (!(await packages(session)).has(current.packageName)) throw new Error('Android did not register the downloaded APK package.');
+					return current.packageName;
 				}
 			}
 			await new Promise(resolve => setTimeout(resolve, 1000));
@@ -108,9 +103,25 @@ export async function openInstalledApp(session: ApkSession, name: string): Promi
 	if (!/^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+$/.test(name)) throw new Error('Invalid installed package name.');
 	const resolved = await android(session, '/system/bin/cmd', ['package', 'resolve-activity', '--brief', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER', name]);
 	const component = resolved.trim().split('\n').at(-1) ?? '';
-	if (!/^[\w.]+\/[\w.$]+$/.test(component)) return false;
-	const output = await android(session, '/system/bin/am', ['start', '-n', component]);
+	if (!/^[\w.]+\/[\w.$]+$/.test(component) || !component.startsWith(`${name}/`)) return false;
+	const output = await android(session, '/system/bin/am', ['start', '-W', '-n', component]);
 	if (/Error:|Exception/.test(output)) throw new Error(output);
+	const activity = output.match(/^Activity:\s*(\S+)$/m)?.[1] ?? component;
+	if (!/^[\w.]+\/[\w.$]+$/.test(activity) || !activity.startsWith(`${name}/`)) throw new Error('Android opened an activity outside the installed app.');
+	const readiness = { ...session, signal: AbortSignal.any([session.signal, AbortSignal.timeout(120000)]) };
+	const ready = await android(readiness, '/system/bin/sh', ['-ec', `
+for attempt in $(seq 60); do
+    if dumpsys activity activities | grep topResumedActivity | grep -Fq '${name}/' &&
+       dumpsys input | sed -n '/^  FocusedWindows:/,/^  FocusRequests:/p' | grep -Fq '${name}/' &&
+       dumpsys -t 5 activity '${activity}' | grep -q 'View Hierarchy:' &&
+       dumpsys -t 10 activity service com.android.systemui/.SystemUIService --list | grep -q 'Dump took'; then
+        echo UNDROID_APP_READY; exit 0
+    fi
+    sleep .2
+done
+echo 'The installed app did not become ready for input' >&2
+exit 1`]);
+	if (!/^UNDROID_APP_READY$/m.test(ready)) throw new Error('The installed app did not become ready for input.');
 	return true;
 }
 

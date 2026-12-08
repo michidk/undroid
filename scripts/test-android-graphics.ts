@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { resolve, sep } from 'node:path';
 import { watchChromium } from './android-browser-health.ts';
 import { receiveBrowserSeed } from './android-seed-upload.ts';
+import { apkUrl } from '../guest/android/apk-url.ts';
 import { parseBootAssets } from '../pages/boot-assets.ts';
 
 const seedDirectory = process.env.ANDROID_EXPORT_SEED;
@@ -89,6 +90,7 @@ const server = Bun.serve({
 const query = new URLSearchParams({ graphics: 'gbm', report: '1', cpus, trials, wisp });
 if (seedDirectory) query.set('exportSeed', '1');
 if (compiledDirectory) query.set('compiled', '1');
+if (process.env.ANDROID_APK_URL) query.set('apk', apkUrl(process.env.ANDROID_APK_URL));
 if (process.env.ANDROID_GRAPHICS_PROFILE === '1') query.set('profile', '1');
 const profile = await mkdtemp(`${tmpdir()}/undroid-graphics-`);
 const chrome = spawn(browser, [
@@ -111,7 +113,7 @@ try {
 
 	await writeFile(`${reports}/result.json`, JSON.stringify(value, null, 2));
 	if (!value || typeof value !== 'object' || !('ok' in value) || value.ok !== true) throw new Error('Android GPU integration failed; inspect result.json');
-	console.log('PASS: Android Mesa/virgl frames, Settings input, stock Home, local APK installation and guest HTTPS through WISP. Host uses SwiftShader; this is a correctness check.');
+	console.log(`PASS: Android Mesa/virgl frames, Settings input, stock Home, local APK installation${process.env.ANDROID_APK_URL ? ', linked APK launch and pixels' : ''} and guest HTTPS through WISP. Host uses SwiftShader; this is a correctness check.`);
 } finally {
 	clearTimeout(timer); clearTimeout(failureTimer); clearTimeout(startupTimer);
 	await health.stop();

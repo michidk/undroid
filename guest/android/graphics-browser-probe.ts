@@ -10,7 +10,7 @@ import { clickAndroidHome } from './home-input.ts';
 import { prepareAndroidInteraction, resolveAndroidHome } from './interaction.ts';
 import { inspectAndroidGraphics } from './graphics-verification.ts';
 import { parseBootAssets, verifySeed } from '../../pages/boot-assets.ts';
-import { installLocalApk } from './apk.ts';
+import { installLocalApk, installApkUrl, openInstalledApp } from './apk.ts';
 import { exportBrowserSeed } from './browser-seed.ts';
 import { parseNetworkSettings } from '../../pages/network.ts';
 import type { KernelHandle } from '../../js/web.ts';
@@ -109,6 +109,16 @@ try {
 		state.command = undefined;
 		if (result.exitCode) throw new Error(result.stderr || result.stdout || command);
 		return result.stdout;
+	};
+	const waitForChangedFrame = async (before: Uint8ClampedArray, message: string) => {
+		for (let i = 0; ; i++) {
+			const pixels = (await vm.readFrame())?.data;
+			let changed = 0;
+			if (pixels) for (let p = 0; p < pixels.length; p += 4) if (pixels[p] !== before[p] || pixels[p + 1] !== before[p + 1] || pixels[p + 2] !== before[p + 2]) changed++;
+			if (changed >= 10000) return;
+			if (i >= 60) throw new Error(message);
+			await new Promise(resolve => setTimeout(resolve, 500));
+		}
 	};
 	if (vm.stats().cpus !== config.cpus) throw new Error('Requested guest CPU count did not start');
 	if ((await exec('cat /sys/devices/system/cpu/online')).trim() !== (config.cpus === 1 ? '0' : `0-${config.cpus - 1}`)) throw new Error('Guest CPUs are not online');
@@ -223,13 +233,18 @@ ${android}am start -a android.intent.action.MAIN -c android.intent.category.HOME
 done
 cat /tmp/undroid-network-check >&2; exit 1`);
 	const networkLog = await exec('cat /tmp/undroid-network-check');
-	for (let i = 0; ; i++) {
-		const pixels = (await vm.readFrame())?.data;
-		let changed = 0;
-		if (pixels) for (let p = 0; p < pixels.length; p += 4) if (pixels[p] !== homePixels[p] || pixels[p + 1] !== homePixels[p + 1] || pixels[p + 2] !== homePixels[p + 2]) changed++;
-		if (changed >= 10000) break;
-		if (i >= 60) throw new Error('Installed APK did not replace Home pixels');
-		await new Promise(resolve => setTimeout(resolve, 500));
+	await waitForChangedFrame(homePixels, 'Installed APK did not replace Home pixels');
+	let linkedApp: string | undefined;
+	const linkedUrl = parameters.get('apk');
+	if (linkedUrl) {
+		note('Downloading and opening the linked APK through Android');
+		const session = { vm, namespace, signal };
+		linkedApp = await installApkUrl(session, linkedUrl, note);
+		const helperPixels = (await vm.readFrame())?.data.slice();
+		if (!helperPixels) throw new Error('The APK download screen has no native scanout');
+		if (!linkedApp || !await openInstalledApp(session, linkedApp)) throw new Error('The linked APK did not open its app');
+		await waitForChangedFrame(helperPixels, 'The linked APK did not replace download-screen pixels');
+		await capture('after');
 	}
 	// Return through the same Settings/Home check before quiescing the disposable build VM.
 	await prepareAndroidInteraction({ exec, android, home: () => {
@@ -245,7 +260,7 @@ cat /tmp/undroid-network-check >&2; exit 1`);
 	}
 	note(`Android compositor and input verified: ${guest.compositor}`);
 	await publish({ ok: true, stage: state.stage, elapsedMs: performance.now() - state.started,
-		config, startupReadyMs, compiledVerification, benchmark, apk: { packageName: installed, path: fixturePath.trim() }, network: { https200: true, log: networkLog }, seedExported: parameters.get('exportSeed') === '1', preparedSeed: !!boot.seed, performance: performanceReport, guest: finalGuest, interaction, host: vm.gl?.status, gpu: vm.gl?.stats.gpu, transport: desktop.stats });
+		config, startupReadyMs, compiledVerification, benchmark, apk: { packageName: installed, path: fixturePath.trim(), linkedApp }, network: { https200: true, log: networkLog }, seedExported: parameters.get('exportSeed') === '1', preparedSeed: !!boot.seed, performance: performanceReport, guest: finalGuest, interaction, host: vm.gl?.status, gpu: vm.gl?.stats.gpu, transport: desktop.stats });
 	if (reporting) { state.desktop?.dispose(); await vm.stop(); }
 } catch (cause) {
 	await capture('after');

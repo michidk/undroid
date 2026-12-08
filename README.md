@@ -123,7 +123,7 @@ Use the setup controls or share a link with these parameters:
 
 | Parameter | Values | Purpose |
 | --- | --- | --- |
-| `apk` | HTTPS APK URL | Install an APK after startup |
+| `apk` | HTTPS APK URL | Automatically start Android, install the APK and open its app |
 | `cpus` | `1`, `2`, `4`, `8` | Select the guest CPU count |
 | `display` | `small`, `standard`, `1080p`, `1440p` | Render at 240 × 426, 360 × 640, 1080 × 1920 or 1440 × 2560 pixels |
 | `graphics` | `webgl` | The native virtio-gpu display requires WebGL2 |
@@ -132,7 +132,24 @@ Use the setup controls or share a link with these parameters:
 | `wisp` | WebSocket relay URL | Set a relay; repeat for multiple endpoints |
 
 For example, [open setup with two CPUs and a small display](https://michidk.github.io/undroid/?cpus=2&display=small&graphics=webgl).
-For APK links, the UI's share action handles URL encoding.
+For APK links, the UI's share action handles URL encoding. For example:
+
+```text
+https://michidk.github.io/undroid/?apk=https%3A%2F%2Fexample.com%2Fdemo.apk
+```
+
+Replace the encoded URL with a direct HTTPS APK download. Opening an APK link
+starts Android automatically and opens the installed app once it is ready for
+input. Downloads run inside Android through WISP, so the APK host does not need
+browser CORS headers. A remembered offline preference does not disable these
+links; an explicit `net=off` stops before boot and explains that WISP is needed.
+
+APK links use an app-focused startup path that skips the normal Settings/Home
+warm-up. The stock launcher remains available for Home and recovery. Removing it
+would not remove Android's framework, ART or graphics startup, and this mode does
+not promise a measured speedup. Apps can still show their normal permission
+requests. Apps without a launchable activity stay installed and show an error;
+failed downloads or installation return to Home without discarding the session.
 
 WebGL is selected initially. WebGL2 is required for the native Android display. A browser may implement it
 through a software renderer, which the diagnostics identify separately.

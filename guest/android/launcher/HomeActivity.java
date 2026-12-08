@@ -73,7 +73,7 @@ public final class HomeActivity extends Activity {
     }
 
     private void showHome() {
-        page("Android, in your browser.", "A minimal Android 13 session. Choose an app to get started.");
+        page("Android, in your browser.", "Open apps and check your Android session.");
         button("Settings", view -> open(new Intent(Settings.ACTION_SETTINGS)));
         button("Test touch input", view -> showTouch());
         button("Check internet", view -> checkInternet());

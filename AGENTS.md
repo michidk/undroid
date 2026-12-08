@@ -23,8 +23,8 @@ Keep the project focused on that experience and preserve upstream attribution.
 
 - Use Bun with the committed `bun.lock`. Build controls from the existing
   shadcn/ui components and theme tokens.
-- The setup page shows an explicitly illustrative phone. Start the VM only after
-  Launch Android. Medium defaults to two guest CPUs, the standard display and
+- The setup page shows an explicitly illustrative phone. Start the VM after
+  Launch Android or a validated `?apk=` link. Medium defaults to two guest CPUs, the standard display and
   WebGL; Low uses one CPU and the small display; High uses four CPUs. Advanced
   settings also offer eight CPUs and native 1080 × 1920 / 1440 × 2560 outputs.
   Keep their Android density at 480 / 640 DPI and scale the phone in CSS without
@@ -33,13 +33,17 @@ Keep the project focused on that experience and preserve upstream attribution.
   Keep settings controls mounted when collapsed or when switching views:
   `pages/main.ts` binds native controls once and updates them directly.
 - Make the phone the main workspace. Keep session controls nearby and settings
-  compact. Open the stock launcher with three-button navigation by default.
+  compact. Open the stock launcher with three-button navigation by default. APK links
+  auto-start Android, skip Settings/Home warm-up and open the target app; keep the
+  launcher installed as the Home/recovery fallback.
 - Save launch preferences only after successful readiness. Explicit URL values
   override saved fields, including invalid values that must be rejected.
 - Accept local `.apk` files and HTTPS APK URLs. Keep the picker filtered to `.apk`
   and avoid arbitrary APK size caps. Stream URL downloads inside Android with
   bounded buffers, timeouts and cleanup. Stop discards installed apps and changes
-  from the active session.
+  from the active session. Validate app focus, drawn activity and SystemUI before
+  reporting a linked app ready. Allow input while first-launch permission requests
+  are shown. Invalid links and explicit offline APK links must fail before boot.
 - Support offline mode and configurable WISP relays. Validate endpoint URLs;
   remote relays require `wss://`, while loopback may use `ws://`. Keep the
   copyable local-relay instructions available in the setup UI.

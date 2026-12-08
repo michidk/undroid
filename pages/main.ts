@@ -7,6 +7,7 @@ import { createDisplayReadiness } from './display-readiness.ts';
 import { inspectAndroidGraphics } from '../guest/android/graphics-verification.ts';
 import { createDiagnostics } from './diagnostics';
 import { bindDeviceSettings } from './device-settings';
+import { readApkLaunch } from './apk-launch';
 import { mountUI } from './ui';
 import { setBootProgress } from './progress';
 import { createDirectDisplay } from './direct-display.ts';
@@ -23,7 +24,8 @@ import { clearAllAndroidCheckpoints, clearAndroidCheckpoint, loadAndroidCheckpoi
 import { DEFAULT_RELAYS, parseNetworkSettings, readNetworkSettings, networkSearch } from './network.ts';
 import type { NetworkSettings } from './network.ts';
 import { pruneAndroidAssets } from './asset-cache.ts';
-import { apkUrl, FDROID, installLocalApk, installApkUrl, openInstalledApp, openAndroidApps } from '../guest/android/apk.ts';
+import { apkUrl } from '../guest/android/apk-url';
+import { FDROID, installLocalApk, installApkUrl, openInstalledApp, openAndroidApps } from '../guest/android/apk.ts';
 import type { ApkSession } from '../guest/android/apk.ts';
 
 const diagnostics = createDiagnostics();
@@ -88,42 +90,54 @@ const shareApk = element('share-apk', HTMLButtonElement);
 let apkSession: ApkSession | undefined;
 let installing = false;
 let linkedApk: string | undefined;
-try {
-	const source = new URLSearchParams(location.search).get('apk');
-	if (source) {
-		linkedApk = apkUrl(source);
-		apkAddress.value = linkedApk;
-		apkMessage.textContent = 'This link will install its APK automatically after Android starts. APK links require WISP.';
+const initialApkLaunch = (() => {
+	try {
+		const request = readApkLaunch(new URLSearchParams(location.search));
+		if (request.mode === 'app') {
+			linkedApk = request.url;
+			apkAddress.value = request.url;
+			apkMessage.textContent = 'Starting Android to install and open the linked APK.';
+		}
+		return request;
+	} catch (cause) {
+		launchError.textContent = cause instanceof Error ? cause.message : String(cause);
+		launchError.hidden = false;
+		return { mode: 'desktop' } as const;
 	}
-} catch (cause) { apkMessage.textContent = String(cause); }
-async function installApp(source: File | string): Promise<void> {
+})();
+async function installApp(source: File | string, { direct = false, onProgress }: { direct?: boolean; onProgress?: (label: string) => void } = {}): Promise<boolean> {
 	const session = apkSession;
-	if (!session || installing) return;
+	if (!session || installing) return false;
 	installing = true;
 	controls();
 	try {
 		apkMessage.classList.remove('invalid');
+		const progress = (label: string) => { apkMessage.textContent = label; onProgress?.(label); };
 		let name: string | undefined;
 		diagnostics.info('APK installation started', { source: typeof source === 'string' ? 'URL' : 'upload', bytes: typeof source === 'string' ? undefined : source.size });
 		if (typeof source === 'string') {
 			if (networkSettings.mode !== 'wisp') throw new Error('APK links require WISP. Stop Android and enable Internet, or upload a local APK.');
-			apkMessage.textContent = 'Connecting to the APK server through Android…';
-			name = await installApkUrl(session, source, label => { apkMessage.textContent = label; });
+			progress('Connecting to the APK server through Android…');
+			name = await installApkUrl(session, source, progress);
 		} else {
 			if (!/\.apk$/i.test(source.name)) throw new Error('Choose a file with the .apk extension.');
-			apkMessage.textContent = `Installing ${source.name} in Android…`;
+			progress(`Installing ${source.name} in Android…`);
 			name = await installLocalApk(session, new Uint8Array(await source.arrayBuffer()));
 		}
 		session.signal.throwIfAborted();
+		progress('Opening the installed app. Respond to permission requests inside Android if prompted.');
 		const opened = name ? await openInstalledApp(session, name) : false;
+		if (direct && !opened) throw new Error('The APK was installed, but it has no launchable app activity.');
 		apkMessage.textContent = opened ? `Installed and opened ${name}.` : 'APK installed. Open Show Android apps to choose an app with a launcher entry.';
 		if (!opened) await openAndroidApps(session);
+		return opened;
 	} catch (cause) {
 		diagnostics.error('APK installation failed', cause);
 		if (!session.signal.aborted) {
 			apkMessage.classList.add('invalid');
 			apkMessage.textContent = `Installation failed: ${cause instanceof Error ? cause.message : String(cause)}`;
 		}
+		return false;
 	} finally {
 		installing = false;
 		apkFile.value = '';
@@ -157,9 +171,10 @@ shareApk.addEventListener('click', () => {
 	void (async () => {
 		try {
 			const url = saveNetworkSettings();
+			if (networkSettings.mode !== 'wisp') throw new Error('Enable Internet through WISP before sharing an APK launch link.');
 			url.searchParams.set('apk', apkUrl(apkAddress.value.trim()));
 			await navigator.clipboard.writeText(url.href);
-			apkMessage.textContent = 'App link copied. It installs this APK after Android starts.';
+			apkMessage.textContent = 'App link copied. Opening it starts Android, installs this APK and opens the app.';
 		} catch (cause) { apkMessage.textContent = `Could not copy app link: ${String(cause)}`; }
 	})();
 });
@@ -182,13 +197,15 @@ const networkBadge = element('network-badge', HTMLSpanElement);
 const share = element('share', HTMLButtonElement);
 const secure = location.protocol === 'https:';
 const storageKey = 'unkernel-android-network-v1';
+let networkConfigurationError: string | undefined;
 let networkSettings: NetworkSettings = { mode: 'wisp', servers: [...DEFAULT_RELAYS] };
 try {
 	let saved: string | null = null;
 	try { saved = localStorage.getItem(storageKey); } catch { /* Session settings still work without storage. */ }
 	networkSettings = readNetworkSettings(location.search, saved, secure);
 } catch (cause) {
-	networkMessage.textContent = cause instanceof Error ? cause.message : String(cause);
+	networkConfigurationError = cause instanceof Error ? cause.message : String(cause);
+	networkMessage.textContent = networkConfigurationError;
 	networkMessage.classList.add('invalid');
 }
 networkMode.value = networkSettings.mode;
@@ -201,6 +218,7 @@ showNetworkSettings();
 networkMode.addEventListener('change', showNetworkSettings);
 function saveNetworkSettings(): URL {
 	networkSettings = parseNetworkSettings(networkMode.value, relays.value, secure);
+	networkConfigurationError = undefined;
 	const search = networkSearch(networkSettings);
 	let stored = true;
 	try { localStorage.setItem(storageKey, search.toString()); } catch { stored = false; }
@@ -345,6 +363,8 @@ async function checkedFetch(path: string, signal: AbortSignal): Promise<Response
 }
 async function boot(): Promise<void> {
 	if (busy || vm) return;
+	const launchApk = linkedApk;
+	let appOpened = false;
 	try {
 		const url = new URL(location.href);
 		url.searchParams.set('cpus', cpuMode.value);
@@ -355,6 +375,7 @@ async function boot(): Promise<void> {
 		if (graphicsMode.value !== 'webgl') throw new Error('Android requires WebGL2 graphics.');
 		history.replaceState(null, '', url);
 		saveNetworkSettings();
+		if (launchApk && networkSettings.mode !== 'wisp') throw new Error('APK launch links require Internet through WISP. Enable Internet or upload a local APK after starting Android.');
 	} catch (cause) {
 		networkError(cause);
 		launchError.textContent = cause instanceof Error ? cause.message : String(cause);
@@ -377,6 +398,7 @@ async function boot(): Promise<void> {
 	interactionTimings = undefined;
 	const eta = new BootEta(timingStorage());
 	activeEta = eta;
+	if (launchApk) eta.invalidate();
 	const visibility = () => eta.hidden(document.hidden);
 	visibility();
 	document.addEventListener('visibilitychange', visibility);
@@ -441,7 +463,7 @@ async function boot(): Promise<void> {
 	}, timeoutMinutes * 60 * 1000);
 	try {
 		const config = androidPerformance(new URLSearchParams(location.search));
-		phaseNames[4] = config.compile === 'speed' ? 'Apps & launcher' : 'Launcher';
+		phaseNames[4] = launchApk ? 'App' : config.compile === 'speed' ? 'Apps & launcher' : 'Launcher';
 		const displayScale = Math.min(1, 360 / config.width);
 		screen.style.width = `${config.width}px`; screen.style.height = `${config.height}px`;
 		screen.style.transform = `scale(${displayScale})`;
@@ -492,7 +514,7 @@ async function boot(): Promise<void> {
 			}
 		}
 		let needsCompilation = config.compile === 'speed' && !compiledData;
-		const etaIdentity = `${assets.identity}:${performanceKey(config)}:virtio-gpu:${network.mode}:${assets.startup?.sha256 ?? 'none'}`;
+		const etaIdentity = `${assets.identity}:${performanceKey(config)}:virtio-gpu:${network.mode}:${assets.startup?.sha256 ?? 'none'}:${launchApk ? 'app' : 'desktop'}`;
 		let etaRoute: BootRoute = 'webgl';
 		const configureEta = () => eta.configure(etaIdentity, etaRoute, needsCompilation, false);
 		configureEta();
@@ -656,33 +678,35 @@ async function boot(): Promise<void> {
 		sleep 1
 	done`], { pty: false });
 				void Promise.all([drain(androidLogs.stdout), drain(androidLogs.stderr)]).catch(cause => { if (!signal.aborted) appendLog(String(cause)); });
-				setPhase(3, 'Starting Android 17 and waiting for its launcher…');
+				setPhase(3, launchApk ? 'Starting Android 17 for the linked app…' : 'Starting Android 17 and waiting for its launcher…');
 				await exec(`for i in $(seq 450); do for child in $(cat /proc/${initPid}/task/${initPid}/children); do [ "$(nsenter -t "$child" -m -p /system/bin/getprop sys.boot_completed 2>/dev/null)" != 1 ] || exit 0; done; sleep 2; done; exit 1`);
 				const homeNamespace = (await exec(`cat /proc/${initPid}/task/${initPid}/children`)).trim().split(/\s+/)[0];
 				if (!homeNamespace || !/^[1-9][0-9]*$/.test(homeNamespace)) throw new Error('Android launcher namespace is unavailable');
-				const homeComponent = await resolveAndroidHome({ exec, android: `nsenter -t ${homeNamespace} -m -p /system/bin/` });
-				const homePackage = homeComponent.split('/')[0];
-				await exec(`for i in $(seq 450); do
+				let homeComponent = '', homePackage: string | undefined;
+				if (!launchApk) {
+					homeComponent = await resolveAndroidHome({ exec, android: `nsenter -t ${homeNamespace} -m -p /system/bin/` });
+					homePackage = homeComponent.split('/')[0];
+					await exec(`for i in $(seq 450); do
 		children=$(cat /proc/${initPid}/task/${initPid}/children 2>/dev/null || true)
 		[ -n "$children" ] || { echo 'Android init exited' >&2; exit 1; }
 		for child in $children; do
 			if [ "$(nsenter -t "$child" -m -p /system/bin/getprop sys.boot_completed 2>/dev/null)" = 1 ]; then
-				if true; then
-					for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
-						nsenter -t "$child" -m -p /system/bin/cmd settings put global "$setting" 0
-					done
-					nsenter -t "$child" -m -p /system/bin/cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton
-					nsenter -t "$child" -m -p /system/bin/cmd settings put secure navigation_mode 0
-					nsenter -t "$child" -m -p /system/bin/am start -a android.intent.action.MAIN -c android.intent.category.HOME
-				fi
-				for attempt in $(seq 120); do
-					if nsenter -t "$child" -m -p /system/bin/dumpsys activity activities | grep topResumedActivity | grep -Fq '${homePackage}/'; then
-						exit 0
+					if true; then
+						for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
+							nsenter -t "$child" -m -p /system/bin/cmd settings put global "$setting" 0
+						done
+						nsenter -t "$child" -m -p /system/bin/cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton
+						nsenter -t "$child" -m -p /system/bin/cmd settings put secure navigation_mode 0
+						nsenter -t "$child" -m -p /system/bin/am start -a android.intent.action.MAIN -c android.intent.category.HOME
 					fi
-					sleep 2
-				done
-				echo 'Android booted but its launcher did not become active. Download the startup report.' >&2
-				exit 1
+					for attempt in $(seq 120); do
+						if nsenter -t "$child" -m -p /system/bin/dumpsys activity activities | grep topResumedActivity | grep -Fq '${homePackage}/'; then
+							exit 0
+						fi
+						sleep 2
+					done
+					echo 'Android booted but its launcher did not become active. Download the startup report.' >&2
+					exit 1
 			fi
 			break
 		done
@@ -690,6 +714,7 @@ async function boot(): Promise<void> {
 	done
 	echo 'Android is not reporting boot complete. Download the startup report' >&2
 	exit 1`);
+				}
 				if (config.compile === 'speed' && (needsCompilation || !restoring)) {
 					const namespace = (await exec(`cat /proc/${initPid}/task/${initPid}/children`)).trim().split(/\s+/)[0];
 					if (!namespace || !/^[1-9][0-9]*$/.test(namespace)) throw new Error('Android compilation namespace is unavailable');
@@ -699,13 +724,14 @@ async function boot(): Promise<void> {
 					appendLog('ART confirmed speed compilation for Settings, Launcher and SystemUI.\n');
 				}
 				signal.throwIfAborted();
-				setPhase(4, 'Android launcher active. Waiting for its display…');
-				while (visiblePixels() < 5000) {
-					attemptSignal.throwIfAborted();
-					await new Promise(resolve => setTimeout(resolve, 1000));
-				}
-				setPhase(4, 'Android launcher drawn. Waiting for it to accept input…');
-				await exec(`for i in $(seq 120); do
+				if (!launchApk) {
+					setPhase(4, 'Android launcher active. Waiting for its display…');
+					while (visiblePixels() < 5000) {
+						attemptSignal.throwIfAborted();
+						await new Promise(resolve => setTimeout(resolve, 1000));
+					}
+					setPhase(4, 'Android launcher drawn. Waiting for it to accept input…');
+					await exec(`for i in $(seq 120); do
 	for child in $(cat /proc/${initPid}/task/${initPid}/children); do
 		if nsenter -t "$child" -m -p /system/bin/dumpsys input | sed -n '/^  FocusedWindows:/,/^  FocusRequests:/p' | grep -Fq '${homePackage}/' &&
 		   nsenter -t "$child" -m -p /system/bin/dumpsys -t 5 activity ${homeComponent} > /tmp/android-launcher-ready &&
@@ -722,41 +748,53 @@ async function boot(): Promise<void> {
 done
 echo 'The launcher is drawn but is not responding to Android input yet' >&2
 exit 1`);
+				}
 				const namespace = (await exec(`cat /proc/${initPid}/task/${initPid}/children`)).trim().split(/\s+/)[0];
 				if (!namespace || !/^[1-9][0-9]*$/.test(namespace)) throw new Error('Android app installation namespace is unavailable');
 				clearTimeout(restoreDeadline);
 				interactionPreparationStarted = true;
-				setPhase(4, 'Preparing app rendering and testing Home navigation…');
+				if (!launchApk) setPhase(4, 'Preparing app rendering and testing Home navigation…');
 				const inputSignal = AbortSignal.any([attemptSignal, AbortSignal.timeout(config.cpus === 1 ? 180_000 : 90_000)]);
-				try {
-					interactionTimings = await prepareAndroidInteraction({
-						exec: command => exec(command, undefined, inputSignal), android: `nsenter -t ${namespace} -m -p /system/bin/`,
-						home: () => {
-							if (!instance.evdev) throw new Error('Android input device is unavailable');
-							clickAndroidHome({ evdev: instance.evdev, height: config.height, density: config.density });
-						},
-					});
-				} catch (cause) {
-					diagnostics.error('interaction verification failed', { cause, state: diagnosticState() });
+				if (!launchApk) {
 					try {
-						const android = `nsenter -t ${namespace} -m -p /system/bin/`;
-						const output = await exec(`${android}dumpsys -t 2 input || true
+						interactionTimings = await prepareAndroidInteraction({
+							exec: command => exec(command, undefined, inputSignal), android: `nsenter -t ${namespace} -m -p /system/bin/`,
+							home: () => {
+								if (!instance.evdev) throw new Error('Android input device is unavailable');
+								clickAndroidHome({ evdev: instance.evdev, height: config.height, density: config.density });
+							},
+						});
+					} catch (cause) {
+						diagnostics.error('interaction verification failed', { cause, state: diagnosticState() });
+						try {
+							const android = `nsenter -t ${namespace} -m -p /system/bin/`;
+							const output = await exec(`${android}dumpsys -t 2 input || true
 ${android}dumpsys -t 2 activity activities || true
 ${android}dumpsys -t 2 window windows || true
 ${android}logcat -d -t 80 -v brief || true`, undefined, AbortSignal.any([signal, AbortSignal.timeout(12000)]));
-						diagnostics.error('Android input, focus, windows and recent logcat at failure', output.slice(-48000));
-					} catch (inspectionError) {
-						diagnostics.warn('Android failure inspection unavailable', inspectionError);
+							diagnostics.error('Android input, focus, windows and recent logcat at failure', output.slice(-48000));
+						} catch (inspectionError) {
+							diagnostics.warn('Android failure inspection unavailable', inspectionError);
+						}
+						throw cause;
 					}
-					throw cause;
+					appendLog(`Interaction preparation: Settings ${Math.round(interactionTimings.settingsMs)} ms, Home ${Math.round(interactionTimings.homeMs)} ms\n`);
 				}
-				appendLog(`Interaction preparation: Settings ${Math.round(interactionTimings.settingsMs)} ms, Home ${Math.round(interactionTimings.homeMs)} ms\n`);
 				signal.throwIfAborted();
 				placeholder.hidden = true;
 				clearTimeout(restoreDeadline);
 				clearTimeout(deadline);
+				setPhase(4, 'Applying browser appearance, clock and device settings…');
+				apkSession = { vm: instance, namespace, signal };
+				await deviceSettings.connect(apkSession);
+				if (launchApk) {
+					screen.inert = false;
+					appOpened = await installApp(launchApk, { direct: true, onProgress: label => setPhase(4, label) });
+					signal.throwIfAborted();
+					if (!appOpened) await exec(`nsenter -t ${namespace} -m -p /system/bin/am start -a android.intent.action.MAIN -c android.intent.category.HOME`);
+				}
 				{
-					guestGraphics = await inspectAndroidGraphics(command => exec(command, undefined, inputSignal), `nsenter -t ${namespace} -m -p /system/bin/`);
+					guestGraphics = await inspectAndroidGraphics(command => exec(command, undefined, AbortSignal.any([attemptSignal, AbortSignal.timeout(30000)])), `nsenter -t ${namespace} -m -p /system/bin/`);
 					diagnostics.info('Android graphics driver verified', guestGraphics);
 					if (instance.gl?.stats.gpu?.errors || instance.gl?.stats.gpu?.glErrors) throw new Error('Android GPU rendering reported errors. Download the startup report.');
 					updateGraphics();
@@ -773,14 +811,11 @@ ${android}logcat -d -t 80 -v brief || true`, undefined, AbortSignal.any([signal,
 					} catch (cause) { diagnostics.warn('compiled apps could not be saved', cause); }
 				}
 				signal.throwIfAborted();
-				screen.inert = false;
 				diagnostics.info('interaction verified', { ...interactionTimings, state: diagnosticState() });
-				setPhase(5, 'Applying browser appearance, clock and device settings…');
-				apkSession = { vm: instance, namespace, signal };
-				await deviceSettings.connect(apkSession);
+				screen.inert = false;
 				signal.throwIfAborted();
-				setPhase(5, 'Android interface ready');
-				setBootProgress({ max: 1, value: 1, label: 'Android interface ready' });
+				setPhase(5, launchApk ? (appOpened ? 'Linked app ready' : 'Android ready. The linked APK could not open.') : 'Android interface ready');
+				setBootProgress({ max: 1, value: 1, label: status.textContent ?? 'Android ready' });
 				light.classList.add('running');
 				eta.complete();
 				try {
@@ -817,10 +852,16 @@ ${android}logcat -d -t 80 -v brief || true`, undefined, AbortSignal.any([signal,
 		busy = false;
 		controls();
 	}
-	if (apkSession && linkedApk) void installApp(linkedApk);
 }
 launch.addEventListener('click', () => { void boot(); });
 configureSession.addEventListener('click', () => { if (!busy && !vm) showSessionScreen('setup'); });
 start.addEventListener('click', () => { void boot(); });
 stop.addEventListener('click', () => { void shutdown().then(() => { status.textContent = 'Stopped'; }).catch(report); });
 controls();
+
+if (initialApkLaunch.mode === 'app') {
+	if (networkConfigurationError) {
+		launchError.textContent = networkConfigurationError;
+		launchError.hidden = false;
+	} else void boot();
+}
