@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { parseBootAssets, verifySeed } from '../pages/boot-assets.ts';
 
 test('cold-boot manifest remains usable without a prepared-data artifact', () => {
-	const value = { version: 1, identity: 'a'.repeat(64), maxCpus: 1 };
+	const value = { version: 2, identity: 'a'.repeat(64), maxCpus: 1 };
 	assert.deepEqual(parseBootAssets(value), value);
 });
 
@@ -20,16 +20,29 @@ test('prepared-data downloads reject truncated and corrupt bytes', async () => {
 });
 
 test('invalid or oversized startup manifests fail before starting Android', () => {
-	assert.throws(() => parseBootAssets({ version: 1, identity: 'old-build', maxCpus: 1 }));
-	assert.throws(() => parseBootAssets({ version: 1, identity: 'a'.repeat(64), maxCpus: 0 }));
-	assert.throws(() => parseBootAssets({ version: 1, identity: 'a'.repeat(64), maxCpus: 1, seed: { bytes: 200 * 1024 * 1024, sha256: 'b'.repeat(64) } }));
+	assert.throws(() => parseBootAssets({ version: 2, identity: 'old-build', maxCpus: 1 }));
+	assert.throws(() => parseBootAssets({ version: 2, identity: 'a'.repeat(64), maxCpus: 0 }));
+	assert.throws(() => parseBootAssets({ version: 2, identity: 'a'.repeat(64), maxCpus: 1, seed: { bytes: 200 * 1024 * 1024, sha256: 'b'.repeat(64) } }));
 });
 
 
 test('local checkpoints require an explicit boolean enable flag', () => {
-	const base = { version: 1, identity: 'a'.repeat(64), maxCpus: 1 };
+	const base = { version: 2, identity: 'a'.repeat(64), maxCpus: 1 };
 	assert.equal(parseBootAssets(base).checkpoint, undefined);
 	assert.equal(parseBootAssets({ ...base, checkpoint: true }).checkpoint, true);
 	assert.equal(parseBootAssets({ ...base, checkpoint: false }).checkpoint, false);
 	assert.throws(() => parseBootAssets({ ...base, checkpoint: 'true' }));
+});
+
+
+test('boot manifests preserve both legacy four-core and new eight-core capabilities', () => {
+	for (const maxCpus of [1, 4, 8]) {
+		assert.equal(parseBootAssets({ version: 2, identity: 'a'.repeat(64), maxCpus }).maxCpus, maxCpus);
+	}
+	assert.throws(() => parseBootAssets({ version: 2, identity: 'a'.repeat(64), maxCpus: 16 }));
+});
+
+
+test('native display refuses the old Wayland boot manifest before starting a VM', () => {
+	assert.throws(() => parseBootAssets({ version: 1, identity: 'a'.repeat(64), maxCpus: 4 }), /manifest/);
 });

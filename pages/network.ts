@@ -23,7 +23,8 @@ export function parseNetworkSettings(mode: string, relayText: string, secure: bo
 export function readNetworkSettings(search: string, saved: string | null, secure: boolean): NetworkSettings {
 	const supplied = new URLSearchParams(search);
 	const params = supplied.has('net') || supplied.has('wisp') ? supplied : new URLSearchParams(saved ?? '');
-	const mode = params.get('net') ?? 'wisp';
+	let mode = params.get('net') ?? 'wisp';
+	if (supplied.has('apk') && !supplied.has('net') && !supplied.has('wisp') && (mode === 'off' || mode === 'offline')) mode = 'wisp';
 	if (mode !== 'off' && mode !== 'offline' && mode !== 'wisp') throw new Error('The link contains an unsupported network mode.');
 	const servers = params.has('wisp') ? params.getAll('wisp') : DEFAULT_RELAYS;
 	return parseNetworkSettings(mode === 'off' ? 'offline' : mode, servers.join('\n'), secure);

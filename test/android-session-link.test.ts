@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MIT
+// Copyright (C) 2026 Michael Lohr <michael@lohr.dev>
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { sessionLink } from '../pages/session-link.ts';
+import { readLaunchTarget } from '../pages/apk-launch.ts';
+
+const performance = { cpus: '4', display: '1080p', graphics: 'webgl', compile: 'speed' };
+
+test('session links include every selected performance field, APK query and repeated relay', () => {
+	const apk = 'https://example.com/download?name=demo.apk&token=a+b';
+	const url = sessionLink(new URL('https://undroid.test/undroid/?cpus=1&wisp=wss://old.test/'), performance,
+		{ mode: 'wisp', servers: ['wss://one.test/', 'ws://127.0.0.1:8080/'] }, readLaunchTarget('app', apk));
+	assert.equal(url.pathname, '/undroid/');
+	assert.deepEqual(Object.fromEntries(['cpus', 'display', 'graphics', 'compile'].map(key => [key, url.searchParams.get(key)])), performance);
+	assert.deepEqual(url.searchParams.getAll('wisp'), ['wss://one.test/', 'ws://127.0.0.1:8080/']);
+	assert.equal(url.searchParams.get('net'), 'wisp');
+	assert.equal(url.searchParams.get('apk'), apk);
+});
+
+test('Home and offline links remove stale APK and relay settings without mutating the source URL', () => {
+	const base = new URL('https://undroid.test/undroid/?apk=https://example.com/old.apk&wisp=wss://old.test/');
+	const url = sessionLink(base, performance, { mode: 'offline' }, readLaunchTarget('desktop', 'invalid ignored APK'));
+	assert.equal(url.searchParams.has('apk'), false);
+	assert.equal(url.searchParams.has('wisp'), false);
+	assert.equal(url.searchParams.get('net'), 'off');
+	assert.equal(base.searchParams.has('apk'), true);
+	assert.throws(() => readLaunchTarget('app', ''), /HTTPS/);
+	assert.throws(() => readLaunchTarget('app', 'javascript:alert(1)'), /HTTPS/);
+	assert.throws(() => sessionLink(base, { ...performance, cpus: 'invalid' }, { mode: 'offline' }, { mode: 'desktop' }));
+});

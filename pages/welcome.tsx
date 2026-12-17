@@ -12,7 +12,7 @@ export function Welcome({ hidden }: { hidden: boolean }) {
 	return <section className="welcome" hidden={hidden} aria-labelledby="welcome-title">
 		<div className="welcome-copy">
 			<h1 id="welcome-title">A real Android.<br /><span>Inside your browser.</span></h1>
-			<p className="welcome-description">Boot Android 13, install an APK, and see what your app can do. Everything runs locally in this tab.</p>
+			<p className="welcome-description">Boot Android 17, install an APK, and see what your app can do. Everything runs locally in this tab.</p>
 			<p className="welcome-explanation">Under the hood: a real Linux kernel in WebAssembly, Android’s app framework, and WebGL graphics. This takes serious CPU power and 2 GiB of memory. Startup can take several minutes.</p>
 			<ul className="welcome-capabilities"><li><Upload />Try your own APKs</li><li><Globe2 />Connect apps to the internet</li><li><Settings2 />Simulate device conditions</li></ul>
 			<p className="welcome-compatibility">Use a current Chrome or Chromium browser. ARM64 and universal APKs are supported; app compatibility varies.</p>
@@ -57,7 +57,20 @@ export function PerformancePresets() {
 }
 
 export function LaunchAction() {
-	return <div className="launch-action"><Button id="launch" size="lg"><ArrowRight />Launch Android</Button><p>Starts a real Android session on your computer.<br />Keep this tab visible while it boots. Your last working setup is remembered.</p><p id="launch-error" role="alert" hidden /></div>;
+	return <div className="launch-action"><Button id="launch" size="lg"><ArrowRight />Launch Android</Button><Button id="copy-config" type="button" variant="outline" className="mt-2.5"><Copy />Copy configuration link</Button><p id="config-link-message" role="status" aria-live="polite" /><p>Starts a real Android session on your computer.<br />Keep this tab visible while it boots. Your last working setup is remembered.</p><p id="launch-error" role="alert" hidden /></div>;
+}
+
+export function StartupTarget() {
+	const initialUrl = new URLSearchParams(location.search).get('apk');
+	const [app, setApp] = useState(initialUrl !== null);
+	return <div className="space-y-3 border-b border-border py-4">
+		<div className="flex items-center justify-between gap-4"><Label htmlFor="launch-target">Start with</Label>
+		<NativeSelect id="launch-target" className="min-w-[155px]" defaultValue={app ? 'app' : 'desktop'} onChange={event => setApp(event.target.value === 'app')}>
+			<NativeSelectOption value="desktop">Home screen</NativeSelectOption>
+			<NativeSelectOption value="app">An app</NativeSelectOption>
+		</NativeSelect></div>
+		<div hidden={!app} className="space-y-2"><Label htmlFor="launch-apk-url">APK download URL</Label><Input id="launch-apk-url" type="url" defaultValue={initialUrl ?? ''} placeholder="https://example.com/app.apk" autoComplete="off" spellCheck={false} /><p className="hint">Install and open this app after Android starts. Use an ARM64 or universal APK.</p></div>
+	</div>;
 }
 
 export function LocalWispHelp() {

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Pooya Parsa <pooya@pi0.io>
+// @ts-check
 // Bundle a root file system (and a default command line) into a kernel module.
 //
 //   node kernel/tools/bundle.mjs <vmlinux|vmlinux32.wasm> <initrd.cpio[.gz]> -o <out.wasm>
@@ -40,6 +41,9 @@ export const INITRD_SECTION = "unkernel.initrd";
 export const CMDLINE_SECTION = "unkernel.cmdline";
 export const SMP_PATCH_SECTION = "unkernel.kernel.smp.kwpatch";
 
+/**
+ * @param {number} n
+ */
 function uleb(n) {
 	const out = [];
 	do {
@@ -51,6 +55,10 @@ function uleb(n) {
 	return Uint8Array.from(out);
 }
 
+/**
+ * @param {string} name
+ * @param {Uint8Array} payload
+ */
 function customSection(name, payload) {
 	const nm = new TextEncoder().encode(name);
 	const body = [uleb(nm.length), nm, payload];
@@ -58,7 +66,12 @@ function customSection(name, payload) {
 	return [Uint8Array.of(0), uleb(size), ...body];
 }
 
-/** Split a wasm binary into its sections: [{id, name?, start, end}]. */
+/**
+ * Split a wasm binary into its sections: [{id, name?, start, end}].
+ *
+ * @param {Uint8Array} wasm
+ * @returns {{ id: number, name: string | undefined, start: number, end: number }[]}
+ */
 export function sections(wasm) {
 	if (wasm.length < 8 || wasm[0] !== 0 || wasm[1] !== 0x61 || wasm[2] !== 0x73 || wasm[3] !== 0x6d)
 		throw new Error("not a WebAssembly module");
@@ -90,6 +103,8 @@ export function sections(wasm) {
  * returns (its KW_ABI_VERSION; null if it is not a plain constant, or no
  * kwemu); cpuStart whether it imports wasm_cpu_start; memory64 its memory's
  * index type.
+ *
+ * @param {Uint8Array} wasm
  */
 export function kernelInfo(wasm) {
 	const secs = sections(wasm);
@@ -152,7 +167,13 @@ export function kernelInfo(wasm) {
 	return { banner, smp, abi, cpuStart, memory64 };
 }
 
-/** Why `smp` is not the SMP build of the tree `up` was built from, or undefined if it is. */
+/**
+ * Why `smp` is not the SMP build of the tree `up` was built from, or undefined if it is.
+ *
+ * @param {Uint8Array} up
+ * @param {Uint8Array} smp
+ * @returns {string | undefined}
+ */
 export function smpPairError(up, smp) {
 	const a = kernelInfo(up), b = kernelInfo(smp);
 	if (!a.banner || !b.banner) return `no linux_banner in the ${a.banner ? "SMP" : "UP"} kernel`;
@@ -167,18 +188,28 @@ export function smpPairError(up, smp) {
 	return undefined;
 }
 
+/**
+ * @param {Uint8Array} u8
+ */
 const sha256 = (u8) => createHash("sha256").update(u8).digest();
 
+/**
+ * @param {Uint8Array} wasm
+ * @param {Uint8Array} initrd
+ * @param {{ cmdline?: string, gzip?: boolean, smp?: Uint8Array, smpPatch?: Uint8Array, smpOptional?: boolean }} [options]
+ */
 export function bundle(wasm, initrd, { cmdline, gzip = true, smp, smpPatch, smpOptional = false } = {}) {
 	const isGz = initrd[0] === 0x1f && initrd[1] === 0x8b;
 	if (gzip && !isGz) initrd = gzipSync(initrd, { level: 9 });
 	const parts = [wasm.subarray(0, 8)];
 	for (const s of sections(wasm))
-		if (!(s.id === 0 && s.name.startsWith("unkernel."))) parts.push(wasm.subarray(s.start, s.end));
+		if (!(s.id === 0 && s.name?.startsWith("unkernel."))) parts.push(wasm.subarray(s.start, s.end));
 	const kernelBytes = parts.reduce((n, b) => n + b.length, 0);
 	parts.push(...customSection(INITRD_SECTION, initrd));
 	if (cmdline) parts.push(...customSection(CMDLINE_SECTION, new TextEncoder().encode(cmdline)));
-	let patch, smpSkipped, smpPatchReused = false;
+	/** @type {Uint8Array | undefined} */
+	let patch;
+	let smpSkipped, smpPatchReused = false;
 	if (smp) {
 		// The base is what the loader takes from the bundle: every section but the unkernel.* ones.
 		const base = Buffer.concat(parts).subarray(0, kernelBytes);
@@ -204,6 +235,9 @@ export function bundle(wasm, initrd, { cmdline, gzip = true, smp, smpPatch, smpO
 
 if (import.meta.url === `file://${process.argv[1]}`) {
 	const args = process.argv.slice(2);
+	/**
+	 * @param {string} name
+	 */
 	const take = (name) => {
 		const i = args.indexOf(name);
 		if (i < 0) return undefined;
@@ -215,6 +249,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 	const cmdline = take("--cmdline");
 	const smpPath = take("--smp");
 	const smpPatchPath = take("--smp-patch");
+	/** @type {Set<string>} */
 	const flags = new Set(args.filter((a) => a === "--no-gzip" || a === "--smp-optional"));
 	const [kernelPath, initrdPath, extra] = args.filter((a) => !flags.has(a));
 	if (!kernelPath || !initrdPath || extra || !out || ((smpPatchPath || flags.has("--smp-optional")) && !smpPath)) {
@@ -228,7 +263,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 	try {
 		r = bundle(wasm, readFileSync(initrdPath), { cmdline, gzip: !flags.has("--no-gzip"), smp, smpPatch, smpOptional: flags.has("--smp-optional") });
 	} catch (e) {
-		console.error(`bundle: ${e.message}`);
+		console.error(`bundle: ${e instanceof Error ? e.message : String(e)}`);
 		process.exit(1);
 	}
 	const { bytes, kernelBytes, initrdBytes, smpPatchBytes, smpPatchReused, smpSkipped } = r;
@@ -239,6 +274,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 	}
 	writeFileSync(out + ".tmp", bytes);
 	renameSync(out + ".tmp", out);
+	/**
+	 * @param {number} n
+	 */
 	const mib = (n) => (n / 1048576).toFixed(1) + " MiB";
 	console.log(`bundle: ${out} (${mib(bytes.length)}: kernel ${mib(kernelBytes)} + initrd ${mib(initrdBytes)}` +
 		`${smpPatchBytes ? ` + SMP patch ${(smpPatchBytes / 1024).toFixed(0)} KiB${smpPatchReused ? ` (from ${smpPatchPath})` : ""}` : ""}` +

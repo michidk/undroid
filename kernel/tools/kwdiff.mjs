@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Pooya Parsa <pooya@pi0.io>
+// @ts-check
 // Build-time byte diff of two kernel modules (bundle.mjs --smp: the UP
 // bundle's patch to the SMP kernel). The patch converts one module into the other;
 // js/core/kpatch.ts applies it in the loader.
@@ -37,7 +38,11 @@ import { readFileSync, writeFileSync, renameSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { remapTables, encodeRemap, applyRemap } from "./kwremap.mjs";
 
-/** Suffix array of `a` (Int32Array of length a.length + 1, entry 0 is the empty suffix). */
+/**
+ * Suffix array of `a` (Int32Array of length a.length + 1, entry 0 is the empty suffix).
+ *
+ * @param {Uint8Array} a
+ */
 export function suffixArray(a) {
 	const n = a.length;
 	// Prefix doubling: rank by the first h bytes, then by pairs of ranks.
@@ -84,6 +89,12 @@ export function suffixArray(a) {
 	return sa;
 }
 
+/**
+ * @param {Uint8Array} a
+ * @param {number} ai
+ * @param {Uint8Array} b
+ * @param {number} bi
+ */
 function matchLen(a, ai, b, bi) {
 	let i = 0;
 	const m = Math.min(a.length - ai, b.length - bi);
@@ -91,7 +102,17 @@ function matchLen(a, ai, b, bi) {
 	return i;
 }
 
-/** Longest match of b[bi..] in a, by binary search over the suffix array: [length, position]. */
+/**
+ * Longest match of b[bi..] in a, by binary search over the suffix array: [length, position].
+ *
+ * @param {Int32Array} sa
+ * @param {Uint8Array} a
+ * @param {Uint8Array} b
+ * @param {number} bi
+ * @param {number} lo
+ * @param {number} hi
+ * @returns {[length: number, position: number]}
+ */
 function search(sa, a, b, bi, lo, hi) {
 	while (hi - lo >= 2) {
 		const mid = lo + ((hi - lo) >> 1);
@@ -107,10 +128,16 @@ function search(sa, a, b, bi, lo, hi) {
 	return x > y ? [x, sa[lo]] : [y, sa[hi]];
 }
 
-/** bsdiff-style diff: { ctrl: [add, copy, seek][], diff: Uint8Array, extra: Uint8Array }. */
+/**
+ * bsdiff-style diff: { ctrl: [add, copy, seek][], diff: Uint8Array, extra: Uint8Array }.
+ *
+ * @param {Uint8Array} a
+ * @param {Uint8Array} b
+ */
 export function diff(a, b) {
 	const sa = suffixArray(a);
 	const n = a.length, m = b.length;
+	/** @type {[add: number, copy: number, seek: number][]} */
 	const ctrl = [];
 	const diffOut = new Uint8Array(m), extraOut = new Uint8Array(m);
 	let dlen = 0, elen = 0;
@@ -163,7 +190,11 @@ export function diff(a, b) {
 	return { ctrl, diff: diffOut.subarray(0, dlen), extra: extraOut.subarray(0, elen) };
 }
 
-/** The difference bytes as (zero run, literal run, literals) groups. */
+/**
+ * The difference bytes as (zero run, literal run, literals) groups.
+ *
+ * @param {Uint8Array} d
+ */
 export function zeroRuns(d) {
 	const w = new Writer();
 	let i = 0;
@@ -189,16 +220,39 @@ export function zeroRuns(d) {
 }
 
 class Writer {
-	constructor() { this.parts = []; this.cur = []; }
+	/** @type {Uint8Array[]} */
+	parts = [];
+	/** @type {number[]} */
+	cur = [];
+	/**
+	 * @param {number} b
+	 */
 	byte(b) { this.cur.push(b); }
+	/**
+	 * @param {number} n
+	 */
 	uleb(n) { do { let b = n & 0x7f; n = Math.floor(n / 128); if (n) b |= 0x80; this.cur.push(b); } while (n); }
+	/**
+	 * @param {number} n
+	 */
 	zig(n) { this.uleb(n < 0 ? -2 * n - 1 : 2 * n); }
+	/**
+	 * @param {Uint8Array} u8
+	 */
 	bytes(u8) { this.flush(); this.parts.push(u8); }
 	flush() { if (this.cur.length) { this.parts.push(Uint8Array.from(this.cur)); this.cur = []; } }
 	done() { this.flush(); return Buffer.concat(this.parts); }
 }
 
+/**
+ * @param {Uint8Array} base
+ * @param {Uint8Array} target
+ * @param {{ remap?: boolean }} [options]
+ */
 export function makePatch(base, target, { remap = false } = {}) {
+	/**
+	 * @param {Uint8Array} u8
+	 */
 	const sha = (u8) => createHash("sha256").update(u8).digest();
 	const w = new Writer();
 	for (const c of "KWP1") w.byte(c.charCodeAt(0));

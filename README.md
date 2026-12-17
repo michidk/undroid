@@ -12,9 +12,12 @@ with WebAssembly JSPI support, such as Chrome or Vivaldi.
 
 1. Choose a performance preset. **Medium** uses two guest CPUs and WebGL;
    Low uses one CPU and a smaller display, and High uses four CPUs.
-2. Click **Launch Android**. Keep the tab visible while Android starts; progress
+2. Choose **Home screen**, or select **An app** and enter its HTTPS APK URL.
+   **Copy configuration link** below Launch shares your current performance,
+   startup app and network settings without starting Android.
+3. Click **Launch Android**. Keep the tab visible while Android starts; progress
    and estimated time remaining appear alongside the phone.
-3. Use the stock launcher and three-button navigation. Upload a local `.apk`,
+4. Use the stock launcher and three-button navigation. Upload a local `.apk`,
    paste an HTTPS APK link, or try the optional F-Droid preset.
 
 The session reserves 2 GiB of memory. The first visit may reload once to enable
@@ -34,8 +37,11 @@ and receives your browser's local date, time and time zone.
 ### Internet access
 
 Android connects through configurable WISP relays, with an offline option.
-HTTPS APK links download inside Android through the selected relay. Relays carry
-Android's network traffic, so choose one you trust.
+For an exact F-Droid release bundled with Android, Undroid verifies the installed
+APK's SHA-256 and opens it directly. Other APKs download in your browser during
+boot and transfer into Android for installation. If the host blocks browser access,
+Android downloads through the selected relay instead. Relays carry Android's
+network traffic, so choose one you trust.
 
 For a local relay, open **Internet connection** in setup and use the copyable
 commands for your operating system, then select the local endpoint. Loopback
@@ -71,7 +77,7 @@ flowchart TB
     device["virtio-gpu device<br/>JavaScript host"]
     virgl["virglrenderer<br/>WebAssembly"]
     webgl["Browser WebGL2<br/>Browser graphics implementation"]
-    display["wland compositor<br/>Phone display"]
+    display["Direct virtio-gpu scanout<br/>Phone display"]
     android -->|executes ARM64 instructions| cpu
     cpu -->|system calls, including graphics ioctls| kernel
     kernel -->|virtio-gpu commands| device
@@ -88,18 +94,18 @@ Its virtio-gpu driver submits commands to the JavaScript device model, which
 forwards 3D work to virglrenderer. That renderer runs in WebAssembly and issues
 WebGL2 drawing calls.
 
-For display, the wland bridge carries GPU resource references and presents their
-images through the browser compositor. This avoids reading each displayed GPU
-frame back into a JavaScript pixel buffer. Screenshots still require readback;
-this is not a guarantee of zero copies throughout the browser's graphics stack.
+Android's DRM hardware composer presents directly through virtio-gpu scanout.
+The browser draws the renderer's ImageBitmap without reading each frame into a
+JavaScript pixel buffer. Pointer and keyboard events go to the VM's native
+evdev devices. Screenshots still require readback.
 
 ### Where the responsiveness comes from
 
 - **WebGL graphics:** Android's Mesa/GBM path uses the virtual GPU, and the browser
   draws supported operations through WebGL2 instead of Android's software path.
 - **More CPU capacity:** the default two guest CPUs let Android services, app
-  threads and composition run concurrently. Four CPUs are available in High.
-- **Less work per frame:** the standard display is 360 × 640; Low uses 240 × 426.
+  threads and composition run concurrently. High uses four CPUs; advanced settings also offer eight.
+- **Less work per frame:** the standard display is 360 × 640; Low uses 240 × 426. Advanced settings also offer 1080 × 1920 and 1440 × 2560, at a higher rendering cost.
   Android animations, boot animation and eager shader-cache preparation are disabled.
 - **Correct input:** scaled pointer coordinates and motion before presses let
   Android receive clicks at the intended location. Readiness checks wait for the
@@ -123,20 +129,40 @@ Use the setup controls or share a link with these parameters:
 
 | Parameter | Values | Purpose |
 | --- | --- | --- |
-| `apk` | HTTPS APK URL | Install an APK after startup |
-| `cpus` | `1`, `2`, `4` | Select the guest CPU count |
-| `display` | `standard`, `small` | Use 360 × 640 or 240 × 426 pixels |
-| `graphics` | `webgl`, `software` | Select graphics; WebGL is the default |
+| `apk` | HTTPS APK URL | Automatically start Android, install the APK and open its app |
+| `cpus` | `1`, `2`, `4`, `8` | Select the guest CPU count |
+| `display` | `small`, `standard`, `1080p`, `1440p` | Render at 240 × 426, 360 × 640, 1080 × 1920 or 1440 × 2560 pixels |
+| `graphics` | `webgl` | The native virtio-gpu display requires WebGL2 |
 | `compile` | `off`, `speed` | Prepare built-in apps with ART; defaults to `off` |
 | `net` | `wisp`, `off` | Connect through WISP or stay offline |
 | `wisp` | WebSocket relay URL | Set a relay; repeat for multiple endpoints |
 
 For example, [open setup with two CPUs and a small display](https://michidk.github.io/undroid/?cpus=2&display=small&graphics=webgl).
-For APK links, the UI's share action handles URL encoding.
+For APK links, the UI's share action handles URL encoding. For example:
 
-WebGL is selected initially. If WebGL2 is unavailable, Undroid asks before using
-software graphics; you can disable that fallback. A browser may also provide
-WebGL through a software renderer.
+```text
+https://michidk.github.io/undroid/?apk=https%3A%2F%2Fexample.com%2Fdemo.apk
+```
+
+Replace the encoded URL with a direct HTTPS APK download. Opening an APK link
+starts Android automatically and opens the installed app once it is ready for
+input. The browser downloads the APK in parallel with Android startup and then
+passes it into Android for installation. The APK host must allow browser CORS
+access for this route. If it does not, Undroid falls back to downloading inside
+Android through WISP, which does not require CORS headers. An explicit `net=off`
+allows browser downloads while keeping Android offline; if the host blocks that
+route, enable WISP or upload a local APK. A remembered offline preference does
+not disable the normal WISP fallback for APK links.
+
+APK links use an app-focused startup path that skips the normal Settings/Home
+warm-up. The stock launcher remains available for Home and recovery. Removing it
+would not remove Android's framework, ART or graphics startup, and this mode does
+not promise a measured speedup. Apps can still show their normal permission
+requests. Apps without a launchable activity stay installed and show an error;
+failed downloads or installation return to Home without discarding the session.
+
+WebGL is selected initially. WebGL2 is required for the native Android display. A browser may implement it
+through a software renderer, which the diagnostics identify separately.
 
 `compile=speed` prepares Settings, Launcher and SystemUI and can take tens of
 minutes. In WebGL sessions, verified compiled files are cached separately on your
@@ -156,8 +182,8 @@ bun run test:pages-ui
 ```
 
 The [Pages workflow](.github/workflows/pages.yml) builds the Android kernel,
-compressed system/vendor images and Browser tools APK, then prepares startup
-data and a checkpoint. It verifies restoration over HTTP, Settings/Home pointer
+the unified Android root and Browser tools APK, then prepares startup
+data. It verifies preparation over HTTP, Settings/Home pointer
 input, WebGL rendering and Android HTTPS through WISP before packaging the site.
 Only `main` deploys to <https://michidk.github.io/undroid/>.
 
@@ -167,7 +193,6 @@ For local packaging, provide matching prepared assets from the same build:
 ANDROID_KERNEL=vendor/build/bundle/unkernel.wasm \
 UNKERNEL_BUNDLE=vendor/build/bundle/unkernel.wasm \
 ANDROID_DATA_SEED=vendor/android/web \
-ANDROID_STARTUP=vendor/android/startup \
 ANDROID_REQUIRE_SEED=1 bun run build:pages
 bun run preview:pages
 ```
@@ -185,9 +210,11 @@ Dependency updates use the shared [Renovate preset](.github/renovate.json5).
 ## Source and licenses
 
 Undroid builds on [unkernel](https://github.com/pithings/unkernel) and uses a
-pinned Android 13 / LineageOS 20 ARM64 image from
-[Waydroid](https://github.com/waydroid). Its Android setup and browser interface
-live in this repository. Upstream copyright and license notices are preserved.
+pinned Android 17 / LineageOS 24 ARM64 image recipe from
+[Wasmdroid](https://github.com/Aditya1404Sal/wasmdroid), by Aditya Salunkhe.
+Its [pinned unkernel fork](https://github.com/Aditya1404Sal/unkernel/tree/3be2ce27a1a8f9387bdd544e2172263b248574ac) supplies the matching Android kernel patches,
+image recipe and touch-input behavior. Undroid owns its browser interface,
+APK tools, WISP configuration and native display integration. Upstream copyright and license notices are preserved.
 
 ARM64 tagged-pointer handling and chunked checkpoint compression are adapted
 from [Tian's Android runner](https://github.com/tian000/unkernel/tree/feat/browser-android-runner).

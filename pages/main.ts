@@ -6,18 +6,20 @@ import { showSessionScreen } from './session-screen';
 import { createDisplayReadiness } from './display-readiness.ts';
 import { inspectAndroidGraphics } from '../guest/android/graphics-verification.ts';
 import { createDiagnostics } from './diagnostics';
-import { requestSoftwareFallback } from './graphics-fallback';
 import { bindDeviceSettings } from './device-settings';
+import { readApkLaunch, readLaunchTarget } from './apk-launch';
+import type { ApkLaunch } from './apk-launch';
+import { sessionLink } from './session-link';
+import { downloadBrowserApk, installBrowserApk } from '../guest/android/browser-apk.ts';
 import { mountUI } from './ui';
 import { setBootProgress } from './progress';
-import { createWland, createStreamLink } from 'wland/client';
-import { androidPerformance, performanceKey, performanceRuntime, compileAndroidApps, packagedPerformanceMatches } from '../guest/android/performance.ts';
+import { createDirectDisplay } from './direct-display.ts';
+import { androidDisplayOptions, androidPerformance, performanceKey, performanceRuntime, compileAndroidApps, packagedPerformanceMatches } from '../guest/android/performance.ts';
 import { clickAndroidHome } from '../guest/android/home-input.ts';
-import { prepareAndroidInteraction } from '../guest/android/interaction.ts';
+import { prepareAndroidInteraction, resolveAndroidHome } from '../guest/android/interaction.ts';
 import { BootEta } from './boot-eta.ts';
 import type { BootPhase, BootRoute } from './boot-eta.ts';
-import { nativeAndroidCursor } from './cursor.ts';
-import { androidGpuSource, androidGpuRelayFlags, browserGraphics, graphicsPreference, graphicsChoice, softwareWebgl, webglAndroidRuntime } from './graphics.ts';
+import { browserGraphics, softwareWebgl } from './graphics.ts';
 import type { KernelHandle } from '../js/web.ts';
 import { bindStartupDisks, fetchStartupCheckpoint } from '../guest/android/startup.ts';
 import { parseBootAssets, verifySeed } from './boot-assets.ts';
@@ -25,7 +27,8 @@ import { clearAllAndroidCheckpoints, clearAndroidCheckpoint, loadAndroidCheckpoi
 import { DEFAULT_RELAYS, parseNetworkSettings, readNetworkSettings, networkSearch } from './network.ts';
 import type { NetworkSettings } from './network.ts';
 import { pruneAndroidAssets } from './asset-cache.ts';
-import { apkUrl, FDROID, installLocalApk, installApkUrl, openInstalledApp, openAndroidApps } from '../guest/android/apk.ts';
+import { apkUrl } from '../guest/android/apk-url';
+import { bundledApks, verifiedBundledApp, FDROID, installLocalApk, openInstalledApp, openAndroidApps } from '../guest/android/apk.ts';
 import type { ApkSession } from '../guest/android/apk.ts';
 
 const diagnostics = createDiagnostics();
@@ -44,27 +47,7 @@ function element<T extends HTMLElement>(id: string, ctor: { new(...args: never[]
 const rememberedSetup = browserLaunchSettings();
 const graphicsMode = element('graphics-mode', HTMLSelectElement);
 const graphicsMessage = element('graphics-message', HTMLParagraphElement);
-graphicsMode.value = graphicsPreference(new URLSearchParams({ graphics: rememberedSetup.graphics }));
-const graphicsFallback = element('graphics-fallback', HTMLInputElement);
-const fallbackStorageKey = 'undroid-software-fallback-v1';
-const fallbackParam = new URLSearchParams(location.search).get('fallback');
-try { graphicsFallback.checked = fallbackParam !== null ? fallbackParam !== 'off' : localStorage.getItem(fallbackStorageKey) !== 'off'; }
-catch { graphicsFallback.checked = fallbackParam !== 'off'; }
-function saveGraphicsFallback(): void {
-	const value = graphicsFallback.checked ? 'on' : 'off';
-	const url = new URL(location.href); url.searchParams.set('fallback', value);
-	history.replaceState(null, '', url);
-	try { localStorage.setItem(fallbackStorageKey, value); } catch (cause) { diagnostics.warn('fallback preference could not be saved', cause); }
-}
-graphicsFallback.addEventListener('change', saveGraphicsFallback);
-graphicsMode.addEventListener('change', () => {
-	const url = new URL(location.href);
-	url.searchParams.set('graphics', graphicsMode.value);
-	history.replaceState(null, '', url);
-	graphicsMessage.textContent = graphicsMode.value === 'webgl'
-		? 'WebGL renders through your browser. Android initializes again on each launch; downloaded files stay cached.'
-		: 'Software graphics supports the prebooted startup image.';
-});
+graphicsMode.value = rememberedSetup.graphics;
 const cpuMode = element('cpu-mode', HTMLSelectElement);
 const displayMode = element('display-mode', HTMLSelectElement);
 const compileMode = element('compile-mode', HTMLSelectElement);
@@ -75,16 +58,20 @@ for (const [control, name, fallback] of [[cpuMode, 'cpus', rememberedSetup.cpus]
 	control.addEventListener('change', () => {
 		const url = new URL(location.href);
 		url.searchParams.set(name, control.value);
-		displaySize.value = displayMode.value === 'small' ? '240 × 426' : '360 × 640';
+		displaySize.value = androidDisplayOptions.find(option => option.id === displayMode.value)?.label.split(' · ')[0] ?? 'Select a display';
 		history.replaceState(null, '', url);
 		performanceMessage.textContent = 'Changing settings initializes Android again. App preparation can take tens of minutes; use at least 2 cores. Stop discards app changes.';
 	});
 }
-displaySize.value = displayMode.value === 'small' ? '240 × 426' : '360 × 640';
+displaySize.value = androidDisplayOptions.find(option => option.id === displayMode.value)?.label.split(' · ')[0] ?? 'Select a display';
 const start = element('start', HTMLButtonElement);
 const launch = element('launch', HTMLButtonElement);
 const configureSession = element('configure-session', HTMLButtonElement);
 const launchError = element('launch-error', HTMLParagraphElement);
+const launchTarget = element('launch-target', HTMLSelectElement);
+const launchApkUrl = element('launch-apk-url', HTMLInputElement);
+const copyConfig = element('copy-config', HTMLButtonElement);
+const configLinkMessage = element('config-link-message', HTMLParagraphElement);
 const stop = element('stop', HTMLButtonElement);
 const status = element('status', HTMLSpanElement);
 const error = element('error', HTMLParagraphElement);
@@ -109,43 +96,52 @@ const appsButton = element('android-apps', HTMLButtonElement);
 const shareApk = element('share-apk', HTMLButtonElement);
 let apkSession: ApkSession | undefined;
 let installing = false;
-let linkedApk: string | undefined;
-try {
-	const source = new URLSearchParams(location.search).get('apk');
-	if (source) {
-		linkedApk = apkUrl(source);
-		apkAddress.value = linkedApk;
-		apkMessage.textContent = 'This link will install its APK automatically after Android starts. APK links require WISP.';
+const initialApkLaunch = (() => {
+	try {
+		const request = readApkLaunch(new URLSearchParams(location.search));
+		if (request.mode === 'app') {
+			apkAddress.value = request.url;
+			apkMessage.textContent = 'Starting Android for the linked app.';
+		}
+		return request;
+	} catch (cause) {
+		launchError.textContent = cause instanceof Error ? cause.message : String(cause);
+		launchError.hidden = false;
+		return { mode: 'desktop' } as const;
 	}
-} catch (cause) { apkMessage.textContent = String(cause); }
-async function installApp(source: File | string): Promise<void> {
+})();
+async function installApp(source: File | string, { direct = false, onProgress, download, onDisplayed }: { direct?: boolean; onDisplayed?: () => void; onProgress?: (label: string) => void; download?: Promise<File | undefined> } = {}): Promise<boolean> {
 	const session = apkSession;
-	if (!session || installing) return;
+	if (!session || installing) return false;
 	installing = true;
 	controls();
 	try {
 		apkMessage.classList.remove('invalid');
+		const progress = (label: string) => { if (!session.signal.aborted) { apkMessage.textContent = label; onProgress?.(label); } };
 		let name: string | undefined;
 		diagnostics.info('APK installation started', { source: typeof source === 'string' ? 'URL' : 'upload', bytes: typeof source === 'string' ? undefined : source.size });
 		if (typeof source === 'string') {
-			if (networkSettings.mode !== 'wisp') throw new Error('APK links require WISP. Stop Android and enable Internet, or upload a local APK.');
-			apkMessage.textContent = 'Connecting to the APK server through Android…';
-			name = await installApkUrl(session, source, label => { apkMessage.textContent = label; });
+			if (direct) name = await verifiedBundledApp(session, source);
+			name ??= await installBrowserApk({ session, source, download, progress, allowGuest: networkSettings.mode === 'wisp' });
 		} else {
 			if (!/\.apk$/i.test(source.name)) throw new Error('Choose a file with the .apk extension.');
-			apkMessage.textContent = `Installing ${source.name} in Android…`;
+			progress(`Installing ${source.name} in Android…`);
 			name = await installLocalApk(session, new Uint8Array(await source.arrayBuffer()));
 		}
 		session.signal.throwIfAborted();
-		const opened = name ? await openInstalledApp(session, name) : false;
-		apkMessage.textContent = opened ? `Installed and opened ${name}.` : 'APK installed. Open Show Android apps to choose an app with a launcher entry.';
+		progress('Opening the app. Respond to permission requests inside Android if prompted.');
+		const opened = name ? await openInstalledApp(session, name, onDisplayed) : false;
+		if (direct && !opened) throw new Error('The APK was installed, but it has no launchable app activity.');
+		apkMessage.textContent = opened ? `Opened ${name}.` : 'APK installed. Open Show Android apps to choose an app with a launcher entry.';
 		if (!opened) await openAndroidApps(session);
+		return opened;
 	} catch (cause) {
 		diagnostics.error('APK installation failed', cause);
 		if (!session.signal.aborted) {
 			apkMessage.classList.add('invalid');
 			apkMessage.textContent = `Installation failed: ${cause instanceof Error ? cause.message : String(cause)}`;
 		}
+		return false;
 	} finally {
 		installing = false;
 		apkFile.value = '';
@@ -158,18 +154,14 @@ apkForm.addEventListener('submit', event => {
 	try {
 		const source = apkUrl(apkAddress.value.trim());
 		if (apkSession) void installApp(source);
-		else { linkedApk = source; apkMessage.textContent = 'APK queued. Start Android to install it automatically.'; }
+		else { queueApk(source); apkMessage.textContent = 'APK queued. Start Android to install it automatically.'; }
 	} catch (cause) { apkMessage.textContent = String(cause); }
 });
 fdroid.addEventListener('click', () => {
 	apkAddress.value = FDROID.url;
-	if (!apkSession && networkMode.value === 'offline') {
-		apkMessage.textContent = 'Enable Internet through WISP before trying F-Droid. You can also upload a downloaded APK after starting offline.';
-		return;
-	}
 	if (apkSession) void installApp(FDROID.url);
 	else {
-		linkedApk = FDROID.url;
+		queueApk(FDROID.url);
 		apkMessage.textContent = `${FDROID.name} selected. It will install after Android starts.`;
 		void boot();
 	}
@@ -178,10 +170,9 @@ appsButton.addEventListener('click', () => { if (apkSession) void openAndroidApp
 shareApk.addEventListener('click', () => {
 	void (async () => {
 		try {
-			const url = saveNetworkSettings();
-			url.searchParams.set('apk', apkUrl(apkAddress.value.trim()));
+			const url = configuredSessionUrl({ mode: 'app', url: apkUrl(apkAddress.value.trim()) });
 			await navigator.clipboard.writeText(url.href);
-			apkMessage.textContent = 'App link copied. It installs this APK after Android starts.';
+			apkMessage.textContent = 'App link copied. Opening it starts Android, installs this APK and opens the app.';
 		} catch (cause) { apkMessage.textContent = `Could not copy app link: ${String(cause)}`; }
 	})();
 });
@@ -204,13 +195,15 @@ const networkBadge = element('network-badge', HTMLSpanElement);
 const share = element('share', HTMLButtonElement);
 const secure = location.protocol === 'https:';
 const storageKey = 'unkernel-android-network-v1';
+let networkConfigurationError: string | undefined;
 let networkSettings: NetworkSettings = { mode: 'wisp', servers: [...DEFAULT_RELAYS] };
 try {
 	let saved: string | null = null;
 	try { saved = localStorage.getItem(storageKey); } catch { /* Session settings still work without storage. */ }
 	networkSettings = readNetworkSettings(location.search, saved, secure);
 } catch (cause) {
-	networkMessage.textContent = cause instanceof Error ? cause.message : String(cause);
+	networkConfigurationError = cause instanceof Error ? cause.message : String(cause);
+	networkMessage.textContent = networkConfigurationError;
 	networkMessage.classList.add('invalid');
 }
 networkMode.value = networkSettings.mode;
@@ -223,6 +216,7 @@ showNetworkSettings();
 networkMode.addEventListener('change', showNetworkSettings);
 function saveNetworkSettings(): URL {
 	networkSettings = parseNetworkSettings(networkMode.value, relays.value, secure);
+	networkConfigurationError = undefined;
 	const search = networkSearch(networkSettings);
 	let stored = true;
 	try { localStorage.setItem(storageKey, search.toString()); } catch { stored = false; }
@@ -235,6 +229,26 @@ function saveNetworkSettings(): URL {
 	if (!stored) networkMessage.textContent += ' Browser storage is unavailable; use the session link to keep these settings.';
 	return url;
 }
+function queueApk(url: string): void {
+	launchTarget.value = 'app';
+	launchApkUrl.value = url;
+	launchTarget.dispatchEvent(new Event('change', { bubbles: true }));
+}
+function configuredSessionUrl(target: ApkLaunch = readLaunchTarget(launchTarget.value, launchApkUrl.value)): URL {
+	return sessionLink(new URL(location.href), {
+		cpus: cpuMode.value, display: displayMode.value, graphics: graphicsMode.value, compile: compileMode.value,
+	}, parseNetworkSettings(networkMode.value, relays.value, secure), target);
+}
+copyConfig.addEventListener('click', () => {
+	void (async () => {
+		try {
+			const url = configuredSessionUrl();
+			if (!navigator.clipboard) throw new Error('Clipboard access is unavailable in this browser.');
+			await navigator.clipboard.writeText(url.href);
+			configLinkMessage.textContent = 'Configuration link copied.';
+		} catch (cause) { configLinkMessage.textContent = cause instanceof Error ? cause.message : String(cause); }
+	})();
+});
 function networkError(cause: unknown): void {
 	networkMessage.classList.add('invalid');
 	networkMessage.textContent = cause instanceof Error ? cause.message : String(cause);
@@ -246,10 +260,10 @@ networkForm.addEventListener('submit', event => {
 share.addEventListener('click', () => {
 	void (async () => {
 		try {
-			const url = saveNetworkSettings();
-			if (!navigator.clipboard) throw new Error('Copy the session link from your browser address bar. Automatic copying is unavailable.');
+			const url = configuredSessionUrl();
+			if (!navigator.clipboard) throw new Error('Clipboard access is unavailable in this browser.');
 			await navigator.clipboard.writeText(url.href);
-			networkMessage.textContent = 'Session link copied. It shares the image and network settings, not your running session.';
+			networkMessage.textContent = 'Session link copied with the selected launch and network settings.';
 		} catch (cause) { networkError(cause); }
 	})();
 });
@@ -258,13 +272,13 @@ const fullscreen = element('fullscreen', HTMLButtonElement);
 fullscreen.disabled = !document.fullscreenEnabled;
 fullscreen.addEventListener('click', () => { void stage.requestFullscreen().catch(report); });
 function fitFullscreen(): void {
-	if (document.fullscreenElement === stage) stage.style.setProperty('--fullscreen-scale', String(Math.min(stage.clientWidth / screen.clientWidth, stage.clientHeight / screen.clientHeight)));
+	const frame = screen.parentElement;
+	if (document.fullscreenElement === stage && frame) stage.style.setProperty('--fullscreen-scale', String(Math.min(stage.clientWidth / frame.clientWidth, stage.clientHeight / frame.clientHeight)));
 }
 document.addEventListener('fullscreenchange', fitFullscreen);
 window.addEventListener('resize', fitFullscreen);
 let startupLog = '';
 let startedAt = 0;
-let graphicsBridge: ReturnType<typeof androidGpuSource> | undefined;
 let lastGraphics: unknown;
 let guestGraphics: Awaited<ReturnType<typeof inspectAndroidGraphics>> | undefined;
 let interactionTimings: Awaited<ReturnType<typeof prepareAndroidInteraction>> | undefined;
@@ -273,10 +287,10 @@ let graphicsTicker: ReturnType<typeof setInterval> | undefined;
 function updateGraphics(): void {
 	if (!vm?.gl) return;
 	const renderer = vm.gl.status;
-	lastGraphics = { renderer, guest: guestGraphics, transport: graphicsBridge?.stats, gpu: vm.gl.stats.gpu };
+	lastGraphics = { renderer, guest: guestGraphics, transport: displaySession?.stats, gpu: vm.gl.stats.gpu };
 	const backend = renderer.webgl ?? 'Loading WebGL';
 	const software = softwareWebgl(backend);
-	graphicsMessage.textContent = `${software ? 'Browser software renderer' : 'Browser renderer'}: ${backend}. ${graphicsBridge?.stats.gpuCommits ?? 0} GPU frames, ${graphicsBridge?.stats.missed ?? 0} missed buffers.`;
+	graphicsMessage.textContent = `${software ? 'Browser software renderer' : 'Browser renderer'}: ${backend}. ${displaySession?.stats.frames ?? 0} direct scanout frames.`;
 	if (renderer.losses > 0) {
 		screen.inert = true;
 		report(new Error('The browser lost its graphics context. Stop and restart Android to recreate its GPU resources.'));
@@ -293,10 +307,10 @@ function appendLog(text: string): void { startupLog = (startupLog + text).slice(
 const inspectDisplay = createDisplayReadiness();
 const visiblePixels = () => inspectDisplay(screen);
 reportButton.addEventListener('click', () => {
-	if (vm?.gl) lastGraphics = { renderer: vm.gl.status, guest: guestGraphics, transport: graphicsBridge?.stats, gpu: vm.gl.stats.gpu };
+	if (vm?.gl) lastGraphics = { renderer: vm.gl.status, guest: guestGraphics, transport: displaySession?.stats, gpu: vm.gl.stats.gpu };
 	const url = URL.createObjectURL(new Blob([JSON.stringify({
 		status: status.textContent, error: error.textContent, elapsedSeconds: Math.round((performance.now() - startedAt) / 1000),
-		input: { enabled: !screen.inert, compositor: desktop?.engine.stats, preparation: interactionTimings },
+		input: { enabled: !screen.inert, compositor: vm?.evdev?.state, preparation: interactionTimings },
 		configuration: Object.fromEntries(new URLSearchParams(location.search)), graphics: lastGraphics, browser: navigator.userAgent, isolated: crossOriginIsolated, visibility: document.visibilityState, stats: lastStats, timings: bootTimings, estimate: activeEta?.view(), log: startupLog,
 	}, null, 2)], { type: 'application/json' }));
 	const link = document.createElement('a');
@@ -304,13 +318,13 @@ reportButton.addEventListener('click', () => {
 	setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 let vm: KernelHandle | undefined;
-let desktop: Awaited<ReturnType<typeof createWland>> | undefined;
+let displaySession: ReturnType<typeof createDirectDisplay> | undefined;
 let controller: AbortController | undefined;
 let busy = false;
 function diagnosticState() {
 	return { status: status.textContent, visibility: document.visibilityState, inputEnabled: !screen.inert,
-		stats: vm?.stats() ?? lastStats, graphics: vm?.gl ? { renderer: vm.gl.status, gpu: vm.gl.stats.gpu, transport: graphicsBridge?.stats } : lastGraphics,
-		compositor: desktop?.engine.stats, windows: desktop?.windows().map(window => ({ key: window.key, minimized: window.minimized })),
+		stats: vm?.stats() ?? lastStats, graphics: vm?.gl ? { renderer: vm.gl.status, gpu: vm.gl.stats.gpu, transport: displaySession?.stats } : lastGraphics,
+		input: vm?.evdev?.state, display: displaySession?.stats,
 		interaction: interactionTimings, stages: [...bootTimings] };
 }
 function report(cause: unknown): void {
@@ -322,9 +336,9 @@ function controls(): void {
 	start.disabled = busy || !!vm;
 	launch.disabled = busy || !!vm;
 	configureSession.disabled = busy || !!vm;
+	for (const input of [launchTarget, launchApkUrl, copyConfig]) input.disabled = busy || !!vm;
 	for (const input of document.querySelectorAll('input[name="performance-preset"]')) if (input instanceof HTMLInputElement) input.disabled = busy || !!vm;
 	graphicsMode.disabled = busy || !!vm;
-	graphicsFallback.disabled = busy || !!vm;
 	for (const control of [cpuMode, displayMode, compileMode]) control.disabled = busy || !!vm;
 	stop.disabled = !controller;
 	clearStartup.disabled = busy || !!vm;
@@ -350,8 +364,8 @@ async function shutdown(): Promise<void> {
 	apkSession = undefined;
 	controller?.abort();
 	controller = undefined;
-	desktop?.dispose();
-	desktop = undefined;
+	displaySession?.dispose();
+	displaySession = undefined;
 	const old = vm;
 	vm = undefined;
 	await old?.stop();
@@ -368,13 +382,14 @@ async function checkedFetch(path: string, signal: AbortSignal): Promise<Response
 }
 async function boot(): Promise<void> {
 	if (busy || vm) return;
+	let launchApk: string | undefined;
+	let appOpened = false;
 	try {
-		const url = new URL(location.href);
-		url.searchParams.set('cpus', cpuMode.value);
-		url.searchParams.set('display', displayMode.value);
-		url.searchParams.set('compile', compileMode.value);
-		url.searchParams.set('graphics', graphicsMode.value);
+		const target = readLaunchTarget(launchTarget.value, launchApkUrl.value);
+		const url = configuredSessionUrl(target);
+		launchApk = target.mode === 'app' ? target.url : undefined;
 		androidPerformance(url.searchParams);
+		if (graphicsMode.value !== 'webgl') throw new Error('Android requires WebGL2 graphics.');
 		history.replaceState(null, '', url);
 		saveNetworkSettings();
 	} catch (cause) {
@@ -399,6 +414,7 @@ async function boot(): Promise<void> {
 	interactionTimings = undefined;
 	const eta = new BootEta(timingStorage());
 	activeEta = eta;
+	if (launchApk) eta.invalidate();
 	const visibility = () => eta.hidden(document.hidden);
 	visibility();
 	document.addEventListener('visibilitychange', visibility);
@@ -408,6 +424,9 @@ async function boot(): Promise<void> {
 	const session = new AbortController();
 	controller = session;
 	const signal = session.signal;
+	const apkDownload = launchApk && !bundledApks.has(launchApk) ? downloadBrowserApk(launchApk, signal, label => {
+		if (controller === session) apkMessage.textContent = label;
+	}) : undefined;
 	controls();
 	startupProgress.hidden = false;
 	phases.hidden = false;
@@ -448,7 +467,7 @@ async function boot(): Promise<void> {
 			placeholder.textContent = `${status.textContent} Keep this tab visible during startup.`;
 			// A small boot message is enough to uncover Android. Keep it uncovered
 			// through black frames between activities; readiness is checked separately.
-			if (!displayShown && visiblePixels() > 0) {
+			if (!launchApk && !displayShown && visiblePixels() > 0) {
 				displayShown = true;
 				bootTimings.push({ stage: 'First Android pixels', elapsedMs: Math.round(performance.now() - startedAt) });
 			}
@@ -463,10 +482,14 @@ async function boot(): Promise<void> {
 	}, timeoutMinutes * 60 * 1000);
 	try {
 		const config = androidPerformance(new URLSearchParams(location.search));
-		phaseNames[4] = config.compile === 'speed' ? 'Apps & launcher' : 'Launcher';
+		phaseNames[4] = launchApk ? 'App' : config.compile === 'speed' ? 'Apps & launcher' : 'Launcher';
+		const displayScale = Math.min(1, 360 / config.width);
 		screen.style.width = `${config.width}px`; screen.style.height = `${config.height}px`;
-		screen.parentElement?.style.setProperty('width', `${config.width}px`);
-		screen.parentElement?.style.setProperty('height', `${config.height}px`);
+		screen.style.transform = `scale(${displayScale})`;
+		screen.style.transformOrigin = 'top left';
+		screen.parentElement?.style.setProperty('width', `${config.width * displayScale}px`);
+		screen.parentElement?.style.setProperty('height', `${config.height * displayScale}px`);
+		fitFullscreen();
 		setPhase(0, 'Checking browser support…');
 		const url = new URL('./runtime/web.mjs', document.baseURI).href;
 		const sdk: typeof import('../js/web.ts') = await import(/* @vite-ignore */ url);
@@ -475,37 +498,19 @@ async function boot(): Promise<void> {
 		if (!support.ok) throw new Error(`${support.problems.join('. ')}. Use a current Chrome or Chromium browser with JSPI support.`);
 		if (!crossOriginIsolated) throw new Error('Browser isolation is not active. Reload once after the service worker installs, and allow service workers for this site.');
 		setPhase(1, 'Loading Android startup files…');
-		const [runtime, initScript, relay, home, assets] = await Promise.all([
+		const [runtime, initScript, home, assets] = await Promise.all([
 			checkedFetch('./android/runtime.sh', signal).then(response => response.text()),
 			checkedFetch('./android/start-init.sh', signal).then(response => response.text()),
-			checkedFetch('./android/wlandr', signal).then(response => response.arrayBuffer()),
 			checkedFetch('./android/home.apk', signal).then(response => response.arrayBuffer()),
 			checkedFetch('./android/boot.json', signal).then(response => response.json()).then(parseBootAssets),
 		]);
-		const requestedMode = graphicsMode.value === 'software' ? 'software' : 'webgl';
-		const requestedWebgl = requestedMode === 'webgl';
-		const renderer = requestedWebgl ? browserGraphics() : undefined;
-		const choice = graphicsChoice(requestedMode, renderer, graphicsFallback.checked);
-		if (choice === 'unavailable') throw new Error('WebGL2 is unavailable and software fallback is disabled. Choose Software in Device settings, or enable software fallback.');
-		if (choice === 'prompt') {
-			diagnostics.warn('WebGL2 unavailable; awaiting software fallback choice');
-			const response = await requestSoftwareFallback(signal);
-			if (response === 'disable') { graphicsFallback.checked = false; saveGraphicsFallback(); }
-			if (response !== 'software') { session.abort(); signal.throwIfAborted(); }
-			graphicsMode.value = 'software';
-			graphicsMode.dispatchEvent(new Event('change', { bubbles: true }));
-			graphicsMessage.textContent = 'WebGL2 is unavailable. Using software graphics for this session; Android may respond more slowly. Change this in Device settings.';
-			appendLog(`${graphicsMessage.textContent}\n`);
-		}
-		const webgl = choice === 'webgl';
-		if (webgl && renderer?.kind === 'software') {
-			graphicsMessage.textContent = `WebGL is active through a browser software renderer: ${renderer.renderer}. Android may respond slowly.`;
-			diagnostics.warn('WebGL available without hardware acceleration', renderer);
-		}
-		graphicsBridge = undefined; guestGraphics = undefined; lastGraphics = { requested: requestedWebgl ? 'webgl' : 'software', profile: webgl ? 'webgl' : 'software', browser: renderer };
-		diagnostics.info('boot assets and graphics selection', { build: assets.identity, config, requestedWebgl, webgl, renderer });
+		const renderer = browserGraphics();
+		if (renderer.kind === 'unavailable') throw new Error('Android requires WebGL2 for its virtio-gpu display. Enable hardware acceleration or use a browser with WebGL2 support.');
+		if (renderer.kind === 'software') diagnostics.warn('WebGL uses a browser software renderer', renderer);
+		guestGraphics = undefined; lastGraphics = { profile: 'virtio-gpu', browser: renderer };
+		diagnostics.info('boot assets and graphics selection', { build: assets.identity, config, renderer });
 		const cpus = config.cpus;
-		if (cpus > assets.maxCpus) throw new Error('This kernel does not include multicore support. Choose 1 CPU.');
+		if (cpus > assets.maxCpus) throw new Error(`This kernel supports up to ${assets.maxCpus} ${assets.maxCpus === 1 ? 'CPU' : 'CPUs'}. Choose a supported CPU count.`);
 		void pruneAndroidAssets(assets.identity).catch(cause => appendLog(`Download cache unavailable: ${String(cause)}\n`));
 		const versionedAsset = (path: string) => {
 			const url = new URL(path, document.baseURI);
@@ -513,14 +518,14 @@ async function boot(): Promise<void> {
 			if (/\/startup\.(?:gz|zst)$/.test(url.pathname) && assets.startup) url.searchParams.set('sha256', assets.startup.sha256);
 			return url.href;
 		};
-		const checkpointIdentity = `${webgl ? 'webgl-preinit-v1:' : ''}${assets.identity}:2048:${performanceKey(config)}:${networkSearch(network)}:${assets.startup?.sha256 ?? 'local'}:android-checkpoint-v5`;
+		const checkpointIdentity = `virtio-preinit-v1:${assets.identity}:2048:${performanceKey(config)}:${networkSearch(network)}:${assets.startup?.sha256 ?? 'local'}:android-checkpoint-v5`;
 		const forgetCheckpoint = async () => {
 			try { await clearAndroidCheckpoint(checkpointIdentity); }
 			catch (cause) { appendLog(`Could not clear local checkpoint: ${String(cause)}\n`); }
 		};
 		let restore: Awaited<ReturnType<typeof loadAndroidCheckpoint>>;
 		let compiledData: Uint8Array | undefined;
-		if (webgl && config.compile === 'speed') {
+		if (config.compile === 'speed') {
 			try { compiledData = await loadCompiledData(checkpointIdentity); }
 			catch (cause) {
 				diagnostics.warn('compiled app cache unavailable', cause);
@@ -528,9 +533,9 @@ async function boot(): Promise<void> {
 			}
 		}
 		let needsCompilation = config.compile === 'speed' && !compiledData;
-		const etaIdentity = `${assets.identity}:${performanceKey(config)}:${webgl ? 'webgl' : 'software'}:${network.mode}:${assets.startup?.sha256 ?? 'none'}`;
-		let etaRoute: BootRoute = webgl ? 'webgl' : assets.startup && packagedPerformanceMatches(config, assets.startup.cpus, assets.startup.network, network.mode === 'wisp') ? 'packaged' : 'cold';
-		const configureEta = () => eta.configure(etaIdentity, etaRoute, needsCompilation, !webgl && assets.checkpoint === true && (etaRoute === 'cold' || needsCompilation));
+		const etaIdentity = `${assets.identity}:${performanceKey(config)}:virtio-gpu:${network.mode}:${assets.startup?.sha256 ?? 'none'}:${launchApk ? 'app' : 'desktop'}`;
+		let etaRoute: BootRoute = 'webgl';
+		const configureEta = () => eta.configure(etaIdentity, etaRoute, needsCompilation, false);
 		configureEta();
 		if (assets.checkpoint === true) {
 			setPhase(1, 'Checking for a saved Android startup…');
@@ -539,14 +544,11 @@ async function boot(): Promise<void> {
 				appendLog(`Local checkpoint unavailable: ${String(cause)}\n`);
 				await forgetCheckpoint();
 			}
-			cacheMessage.textContent = webgl
-				? (restore ? 'Using prepared WebGL startup. Android recreates its graphics resources.' : 'Preparing WebGL startup. Android must initialize its graphics resources on each launch.')
-				: (restore ? 'Using the startup saved on this device.' : 'First startup for this configuration. Android will save its initial ready state for later launches.');
+			cacheMessage.textContent = restore ? 'Using prepared startup. Android recreates its graphics resources.' : 'Preparing Android graphics. Downloaded files remain cached.';
 		}
-		if (restore) etaRoute = webgl ? 'webgl-local' : 'local';
-		if (restore && !webgl) needsCompilation = false;
+		if (restore) etaRoute = 'webgl-local';
 		configureEta();
-		if (!webgl && !restore && assets.startup && packagedPerformanceMatches(config, assets.startup.cpus, assets.startup.network, network.mode === 'wisp')) {
+		if (!restore && assets.startup && packagedPerformanceMatches(config, assets.startup.cpus, assets.startup.network, network.mode === 'wisp')) {
 			setPhase(1, 'Downloading prebooted Android…');
 			try {
 				const artifact = assets.startup;
@@ -557,8 +559,8 @@ async function boot(): Promise<void> {
 					downloadDetail.textContent = `Prebooted Android: ${(loaded / 1048576).toFixed(1)} / ${(artifact.bytes / 1048576).toFixed(1)} MiB`;
 				});
 				setPhase(1, 'Preparing prebooted Android…');
-				await bindStartupDisks(restore, artifact, [versionedAsset('./android/system.erofs'), versionedAsset('./android/vendor.erofs')], signal);
-				cacheMessage.textContent = 'Using prebooted Android. Skipping framework initialization.';
+				await bindStartupDisks(restore, artifact, [versionedAsset('./android/system.erofs')], signal);
+				cacheMessage.textContent = 'Using prepared Android startup. Starting the Android framework and GPU.';
 			} catch (cause) {
 				restore = undefined;
 				signal.throwIfAborted();
@@ -570,23 +572,22 @@ async function boot(): Promise<void> {
 		for (;;) {
 			const restoring = restore !== undefined;
 			diagnostics.info('startup route', { route: etaRoute, restoring, needsCompilation });
-			let preparedApps = false;
 			let compiledFilesChanged = false;
 			let appPreparationStarted = false;
 			let interactionPreparationStarted = false;
 			const attempt = new AbortController();
-			const restoreDeadline = restoring && !webgl && !needsCompilation ? setTimeout(() => attempt.abort(new Error('Saved Android display did not return within 90 seconds')), 90_000) : undefined;
+			const restoreDeadline = restoring ? setTimeout(() => attempt.abort(new Error('Prepared Android startup did not resume within 90 seconds')), 90_000) : undefined;
 			const attemptSignal = AbortSignal.any([signal, attempt.signal]);
 			try {
 				setPhase(1, restoring ? 'Restoring saved Android startup…' : 'Booting Linux and opening Android disks…');
 				const instance = await sdk.createKernel({
 					kernel: versionedAsset('./runtime/unkernel.wasm'),
 					memoryMiB: 2048, memoryFallbackMiB: [], cpus, worker: true, signal: attemptSignal, restore,
-					cmdline: 'console=hvc0 rdinit=/init loglevel=3 androidboot.hardware=waydroid androidboot.selinux=permissive androidboot.serialno=unkernel',
-					gl: webgl ? { eager: true } : undefined,
+					cmdline: `console=hvc0 rdinit=/init loglevel=3 kwinput.touch=1 -- androidboot.hardware=virtio androidboot.selinux=permissive androidboot.verifiedbootstate=orange androidboot.lcd_density=${config.density} androidboot.hwui_renderer=skiagl androidboot.nobootanim=1`,
+					gl: { eager: true },
 					gpu: true, display: { width: config.width, height: config.height },
 					net: network.mode === 'wisp' ? { kind: 'net', backend: { kind: 'wisp', servers: network.servers } } : undefined,
-					disks: ['system', 'vendor'].map(name => ({ kind: 'http', url: versionedAsset(`./android/${name}.erofs`), readOnly: true })),
+					disks: ['system'].map(name => ({ kind: 'http', url: versionedAsset(`./android/${name}.erofs`), readOnly: true })),
 					onProgress: event => {
 						if (signal.aborted) return;
 						switch (event.stage) {
@@ -618,13 +619,11 @@ async function boot(): Promise<void> {
 				if (instance.stats().cpus !== cpus || instance.memoryMiB !== 2048) {
 					throw new Error('The Android session did not start with the requested CPU count and memory.');
 				}
-				if (webgl) {
-					if (!instance.gl?.gpu) throw new Error('WebGL2 is unavailable. Choose Software graphics to start Android.');
-					await instance.gl.ready;
-					graphicsBridge = androidGpuSource(instance.gl.gpu, config);
-					clearInterval(graphicsTicker);
-					graphicsTicker = setInterval(updateGraphics, 1000);
-				}
+				if (!instance.gl?.gpu) throw new Error('WebGL2 could not initialize the Android GPU.');
+				await instance.gl.ready;
+				displaySession = createDirectDisplay(instance, screen, config.width, config.height);
+				clearInterval(graphicsTicker);
+				graphicsTicker = setInterval(updateGraphics, 1000);
 				signal.throwIfAborted();
 				const exec = async (command: string, input?: Uint8Array, commandSignal = attemptSignal) => {
 					const commandStarted = performance.now();
@@ -646,7 +645,7 @@ async function boot(): Promise<void> {
 				setPhase(2, 'Preparing Android hardware and display…');
 				if (!restoring) {
 					const configuredRuntime = performanceRuntime(runtime, config);
-					await exec(webgl ? webglAndroidRuntime(configuredRuntime) : configuredRuntime);
+					await exec(configuredRuntime);
 					await exec('cat > /android/system/app/BrowserHome/BrowserHome.apk; chmod 644 /android/system/app/BrowserHome/BrowserHome.apk', new Uint8Array(home));
 					if (assets.seed) {
 						setPhase(2, 'Loading prepared Android data…');
@@ -665,7 +664,7 @@ async function boot(): Promise<void> {
 						await exec('tar -xzf - -C /android/data', data);
 					}
 				}
-				if (webgl && !restoring && assets.checkpoint === true) {
+				if (!restoring && assets.checkpoint === true) {
 					setPhase(2, 'Saving prepared WebGL startup…');
 					try {
 						const snapshot = await instance.snapshot({ dropCaches: true });
@@ -673,7 +672,7 @@ async function boot(): Promise<void> {
 						cacheMessage.textContent = 'Prepared WebGL startup saved. Later launches skip system setup and recreate Android graphics.';
 					} catch (cause) { appendLog(`Prepared WebGL startup was not saved: ${String(cause)}\n`); }
 				}
-				if (webgl && compiledData) {
+				if (compiledData) {
 					setPhase(2, 'Restoring compiled Android apps…');
 					try { await applyCompiledData(instance, compiledData, signal); }
 					catch (cause) {
@@ -682,47 +681,10 @@ async function boot(): Promise<void> {
 						try { await clearCompiledData(checkpointIdentity); } catch { /* Storage is optional. */ }
 					}
 				}
-				if (!instance.vsock) throw new Error('The Android kernel has no vsock display transport');
-				const listener = instance.vsock.listen(1023);
-				const maximized = new Set<string>();
-				const cursor = nativeAndroidCursor(screen);
-				desktop = await createWland({
-					container: screen, link: createStreamLink(listener), gpu: graphicsBridge?.source,
-					onEvent(event) {
-						graphicsBridge?.onEvent(event); cursor(event);
-						if (event.type === 'close') maximized.clear();
-						else if (event.type === 'destroy') maximized.delete(`c${event.conn}s${event.surface}`);
-						else if (event.type === 'disconnect') {
-							for (const key of maximized) if (key.startsWith(`c${event.conn}s`)) maximized.delete(key);
-						}
-					},
-					wasm: new URL('./wland.wasm', document.baseURI), scale: 1, webgl: 'never', shortcuts: false,
-					onWindowsChange() {
-						for (const window of desktop?.windows() ?? []) {
-							if (!window.maximized && !maximized.has(window.key)) {
-								maximized.add(window.key);
-								window.setMaximized(true);
-							}
-						}
-					},
-				});
-				if (!restoring || webgl) {
-					await exec('mkdir -p /android/run/wayland; chmod 777 /android/run/wayland; cat > /android/system/bin/unkernel-wlandr; chmod 755 /android/system/bin/unkernel-wlandr', new Uint8Array(relay));
-					await exec(`XDG_RUNTIME_DIR=/android/run/wayland setsid /android/system/bin/unkernel-wlandr --link vsock:2:1023 --buffers copy ${webgl ? androidGpuRelayFlags : '--profile session'} --display wayland-0 --xwayland off </dev/null >/tmp/android-wlandr.log 2>&1 &`);
-					await exec('for i in $(seq 100); do if [ -S /android/run/wayland/wayland-0 ]; then chmod 777 /android/run/wayland/wayland-0; exit 0; fi; sleep 0.1; done; cat /tmp/android-wlandr.log >&2; exit 1');
-					await exec('cat > /tmp/android-start-init.sh', new TextEncoder().encode(initScript));
-					await exec('XDG_RUNTIME_DIR=/run/wayland WAYLAND_DISPLAY=wayland-0 setsid /bin/unshare -m -p -f --mount-proc=/android/proc /bin/sh /tmp/android-start-init.sh </dev/null >/tmp/android-init.log 2>&1 & echo $! > /tmp/android-init-parent');
-				}
+				await exec('cat > /tmp/android-start-init.sh', new TextEncoder().encode(initScript));
+				await exec('setsid /bin/unshare -m -p -f --mount-proc=/android/proc /bin/sh /tmp/android-start-init.sh </dev/null >/tmp/android-init.log 2>&1 & echo $! > /tmp/android-init-parent');
 				const initPid = (await exec('cat /tmp/android-init-parent')).trim();
 				if (!/^[1-9][0-9]*$/.test(initPid)) throw new Error('Saved Android init process is missing');
-				const androidService = async (action: 'start' | 'stop') => exec(`
-	children=$(cat /proc/${initPid}/task/${initPid}/children)
-	for child in $children; do
-	    nsenter -t "$child" -m -p /system/bin/setprop ctl.${action} lmkd
-	    exit $?
-	done
-	exit 1`);
-				if (restoring && !webgl) await androidService('start');
 				const drain = async (stream: ReadableStream<Uint8Array>) => { for await (const bytes of stream) appendLog(new TextDecoder().decode(bytes)); };
 				const androidLogs = await instance.spawn('/bin/sh', ['-c', `
 	for i in $(seq 300); do
@@ -735,31 +697,35 @@ async function boot(): Promise<void> {
 		sleep 1
 	done`], { pty: false });
 				void Promise.all([drain(androidLogs.stdout), drain(androidLogs.stderr)]).catch(cause => { if (!signal.aborted) appendLog(String(cause)); });
-				setPhase(3, restoring && !webgl ? 'Reconnecting Android and checking its launcher…' : 'Starting Android 13 and waiting for its launcher…');
-				await exec(`for i in $(seq 450); do
+				setPhase(3, launchApk ? 'Starting Android 17 for the linked app…' : 'Starting Android 17 and waiting for its launcher…');
+				await exec(`for i in $(seq 450); do for child in $(cat /proc/${initPid}/task/${initPid}/children); do [ "$(nsenter -t "$child" -m -p /system/bin/getprop sys.boot_completed 2>/dev/null)" != 1 ] || exit 0; done; sleep 2; done; exit 1`);
+				const homeNamespace = (await exec(`cat /proc/${initPid}/task/${initPid}/children`)).trim().split(/\s+/)[0];
+				if (!homeNamespace || !/^[1-9][0-9]*$/.test(homeNamespace)) throw new Error('Android launcher namespace is unavailable');
+				let homeComponent = '', homePackage: string | undefined;
+				if (!launchApk) {
+					homeComponent = await resolveAndroidHome({ exec, android: `nsenter -t ${homeNamespace} -m -p /system/bin/` });
+					homePackage = homeComponent.split('/')[0];
+					await exec(`for i in $(seq 450); do
 		children=$(cat /proc/${initPid}/task/${initPid}/children 2>/dev/null || true)
 		[ -n "$children" ] || { echo 'Android init exited' >&2; exit 1; }
 		for child in $children; do
 			if [ "$(nsenter -t "$child" -m -p /system/bin/getprop sys.boot_completed 2>/dev/null)" = 1 ]; then
-				if [ "${restoring && !webgl ? 'yes' : 'no'}" = no ]; then
-					for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
-						nsenter -t "$child" -m -p /system/bin/cmd settings put global "$setting" 0
+					if true; then
+						for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
+							nsenter -t "$child" -m -p /system/bin/cmd settings put global "$setting" 0
+						done
+						nsenter -t "$child" -m -p /system/bin/cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton
+						nsenter -t "$child" -m -p /system/bin/cmd settings put secure navigation_mode 0
+						nsenter -t "$child" -m -p /system/bin/am start -a android.intent.action.MAIN -c android.intent.category.HOME
+					fi
+					for attempt in $(seq 120); do
+						if nsenter -t "$child" -m -p /system/bin/dumpsys activity activities | grep topResumedActivity | grep -Fq '${homePackage}/'; then
+							exit 0
+						fi
+						sleep 2
 					done
-					nsenter -t "$child" -m -p /system/bin/cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton
-					nsenter -t "$child" -m -p /system/bin/cmd settings put secure navigation_mode 0
-					if ! nsenter -t "$child" -m -p /system/bin/cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | grep -q '^com.android.launcher3/'; then
-						nsenter -t "$child" -m -p /system/bin/cmd package set-home-activity --user 0 com.android.launcher3/.uioverrides.QuickstepLauncher
-					fi
-					nsenter -t "$child" -m -p /system/bin/am start -a android.intent.action.MAIN -c android.intent.category.HOME
-				fi
-				for attempt in $(seq 120); do
-					if nsenter -t "$child" -m -p /system/bin/dumpsys activity activities | grep -q 'topResumedActivity.*com.android.launcher3/'; then
-						exit 0
-					fi
-					sleep 2
-				done
-				echo 'Android booted but its launcher did not become active. Download the startup report.' >&2
-				exit 1
+					echo 'Android booted but its launcher did not become active. Download the startup report.' >&2
+					exit 1
 			fi
 			break
 		done
@@ -767,29 +733,30 @@ async function boot(): Promise<void> {
 	done
 	echo 'Android is not reporting boot complete. Download the startup report' >&2
 	exit 1`);
-				if (config.compile === 'speed' && (needsCompilation || !restoring || webgl)) {
+				}
+				if (config.compile === 'speed' && (needsCompilation || !restoring)) {
 					const namespace = (await exec(`cat /proc/${initPid}/task/${initPid}/children`)).trim().split(/\s+/)[0];
 					if (!namespace || !/^[1-9][0-9]*$/.test(namespace)) throw new Error('Android compilation namespace is unavailable');
 					appPreparationStarted = true;
 					phaseNames[4] = 'Apps & launcher';
 					compiledFilesChanged = await compileAndroidApps(exec, `nsenter -t ${namespace} -m -p /system/bin/`, name => setPhase(4, `Preparing ${name}. First-time compilation can take several minutes…`));
-					preparedApps = true;
 					appendLog('ART confirmed speed compilation for Settings, Launcher and SystemUI.\n');
 				}
 				signal.throwIfAborted();
-				setPhase(4, 'Android launcher active. Waiting for its display…');
-				while (visiblePixels() < 5000) {
-					attemptSignal.throwIfAborted();
-					await new Promise(resolve => setTimeout(resolve, 1000));
-				}
-				setPhase(4, 'Android launcher drawn. Waiting for it to accept input…');
-				await exec(`for i in $(seq 120); do
+				if (!launchApk) {
+					setPhase(4, 'Android launcher active. Waiting for its display…');
+					while (visiblePixels() < 5000) {
+						attemptSignal.throwIfAborted();
+						await new Promise(resolve => setTimeout(resolve, 1000));
+					}
+					setPhase(4, 'Android launcher drawn. Waiting for it to accept input…');
+					await exec(`for i in $(seq 120); do
 	for child in $(cat /proc/${initPid}/task/${initPid}/children); do
-		if nsenter -t "$child" -m -p /system/bin/dumpsys input | sed -n '/^  FocusedWindows:/,/^  FocusRequests:/p' | grep -q 'com.android.launcher3/' &&
-		   nsenter -t "$child" -m -p /system/bin/dumpsys -t 5 activity com.android.launcher3/.uioverrides.QuickstepLauncher > /tmp/android-launcher-ready &&
+		if nsenter -t "$child" -m -p /system/bin/dumpsys input | sed -n '/^  FocusedWindows:/,/^  FocusRequests:/p' | grep -Fq '${homePackage}/' &&
+		   nsenter -t "$child" -m -p /system/bin/dumpsys -t 5 activity ${homeComponent} > /tmp/android-launcher-ready &&
 		   grep -q 'View Hierarchy:' /tmp/android-launcher-ready &&
 		   ! grep -Eq 'FloatingIconView|FloatingWidgetView' /tmp/android-launcher-ready &&
-		   nsenter -t "$child" -m -p /system/bin/dumpsys window windows | sed -n '/WindowStateAnimator.*NavigationBar/,/mForceSeamlesslyRotate/p' | grep -q 'mDrawState=HAS_DRAWN' &&
+		   nsenter -t "$child" -m -p /system/bin/dumpsys window windows | sed -En '/WindowStateAnimator.*(NavigationBar|Taskbar)/,/mForceSeamlesslyRotate/p' | grep -q 'mDrawState=HAS_DRAWN' &&
 		   nsenter -t "$child" -m -p /system/bin/dumpsys -t 10 activity service com.android.systemui/.SystemUIService --list > /tmp/android-systemui-ready &&
 		   grep -q 'Dump took' /tmp/android-systemui-ready; then
 			exit 0
@@ -800,82 +767,67 @@ async function boot(): Promise<void> {
 done
 echo 'The launcher is drawn but is not responding to Android input yet' >&2
 exit 1`);
+				}
 				const namespace = (await exec(`cat /proc/${initPid}/task/${initPid}/children`)).trim().split(/\s+/)[0];
 				if (!namespace || !/^[1-9][0-9]*$/.test(namespace)) throw new Error('Android app installation namespace is unavailable');
 				clearTimeout(restoreDeadline);
 				interactionPreparationStarted = true;
-				setPhase(4, 'Preparing app rendering and testing Home navigation…');
+				if (!launchApk) setPhase(4, 'Preparing app rendering and testing Home navigation…');
 				const inputSignal = AbortSignal.any([attemptSignal, AbortSignal.timeout(config.cpus === 1 ? 180_000 : 90_000)]);
-				try {
-					interactionTimings = await prepareAndroidInteraction({
-						exec: command => exec(command, undefined, inputSignal), android: `nsenter -t ${namespace} -m -p /system/bin/`,
-						home: () => {
-							const window = desktop?.windows().find(item => !item.minimized);
-							const ids = window?.key.match(/^c(\d+)s(\d+)$/);
-							if (!desktop || !ids) throw new Error('Android input surface is unavailable');
-							const conn = Number(ids[1]), surface = Number(ids[2]);
-							diagnostics.info('dispatching navigation Home click', { conn, surface, x: config.width / 2, y: config.height - 24, compositor: desktop.engine.stats });
-							desktop.input.focus(conn, surface);
-							clickAndroidHome({ engine: desktop.engine, conn, surface, width: config.width, height: config.height });
-						},
-					});
-				} catch (cause) {
-					diagnostics.error('interaction verification failed', { cause, state: diagnosticState() });
+				if (!launchApk) {
 					try {
-						const android = `nsenter -t ${namespace} -m -p /system/bin/`;
-						const output = await exec(`${android}dumpsys -t 2 input || true
+						interactionTimings = await prepareAndroidInteraction({
+							exec: command => exec(command, undefined, inputSignal), android: `nsenter -t ${namespace} -m -p /system/bin/`,
+							home: () => {
+								if (!instance.evdev) throw new Error('Android input device is unavailable');
+								return clickAndroidHome({ evdev: instance.evdev, height: config.height, density: config.density });
+							},
+						});
+					} catch (cause) {
+						diagnostics.error('interaction verification failed', { cause, state: diagnosticState() });
+						try {
+							const android = `nsenter -t ${namespace} -m -p /system/bin/`;
+							const output = await exec(`${android}dumpsys -t 2 input || true
 ${android}dumpsys -t 2 activity activities || true
 ${android}dumpsys -t 2 window windows || true
 ${android}logcat -d -t 80 -v brief || true`, undefined, AbortSignal.any([signal, AbortSignal.timeout(12000)]));
-						diagnostics.error('Android input, focus, windows and recent logcat at failure', output.slice(-48000));
-					} catch (inspectionError) {
-						diagnostics.warn('Android failure inspection unavailable', inspectionError);
+							diagnostics.error('Android input, focus, windows and recent logcat at failure', output.slice(-48000));
+						} catch (inspectionError) {
+							diagnostics.warn('Android failure inspection unavailable', inspectionError);
+						}
+						throw cause;
 					}
-					throw cause;
+					appendLog(`Interaction preparation: Settings ${Math.round(interactionTimings.settingsMs)} ms, Home ${Math.round(interactionTimings.homeMs)} ms\n`);
 				}
-				appendLog(`Interaction preparation: Settings ${Math.round(interactionTimings.settingsMs)} ms, Home ${Math.round(interactionTimings.homeMs)} ms\n`);
 				signal.throwIfAborted();
-				placeholder.hidden = true;
+				if (!launchApk) placeholder.hidden = true;
 				clearTimeout(restoreDeadline);
 				clearTimeout(deadline);
-				if (webgl) {
-					guestGraphics = await inspectAndroidGraphics(command => exec(command, undefined, inputSignal), `nsenter -t ${namespace} -m -p /system/bin/`);
+				setPhase(4, 'Applying browser appearance, clock and device settings…');
+				apkSession = { vm: instance, namespace, signal };
+				await deviceSettings.connect(apkSession);
+				if (launchApk) {
+					const reveal = () => {
+						if (signal.aborted || controller !== session) return;
+						displayShown = true;
+						placeholder.hidden = true;
+						screen.inert = false;
+					};
+					appOpened = await installApp(launchApk, { direct: true, download: apkDownload, onDisplayed: reveal, onProgress: label => setPhase(4, label) });
+					signal.throwIfAborted();
+					if (!appOpened) await exec(`nsenter -t ${namespace} -m -p /system/bin/am start -a android.intent.action.MAIN -c android.intent.category.HOME`);
+					reveal();
+				}
+				{
+					guestGraphics = await inspectAndroidGraphics(command => exec(command, undefined, AbortSignal.any([attemptSignal, AbortSignal.timeout(30000)])), `nsenter -t ${namespace} -m -p /system/bin/`);
 					diagnostics.info('Android graphics driver verified', guestGraphics);
 					if (instance.gl?.stats.gpu?.errors || instance.gl?.stats.gpu?.glErrors) throw new Error('Android GPU rendering reported errors. Download the startup report.');
 					updateGraphics();
 				}
-				if (webgl && !graphicsBridge?.stats.fullFrames) throw new Error('Android did not present a full frame through WebGL. Stop and choose Software graphics.');
+				if (!instance.gl.gpu.scanout || !displaySession?.stats.frames) throw new Error('Android did not present a full frame through WebGL. Stop and inspect the startup report.');
 				setPhase(5, 'Finalizing Android session…');
 				setBootProgress({ value: null, label: 'Finalizing Android session' });
-				if (!webgl && assets.checkpoint === true && (!restoring || preparedApps)) {
-					setPhase(5, 'Saving startup before enabling interaction…');
-					try {
-						const snapshot = await (async () => {
-						try {
-							await androidService('stop');
-							await exec("for i in $(seq 30); do if ! ps -ef | grep -q '[p]simon'; then exit 0; fi; sleep 1; done; ps -ef >&2; exit 1");
-							return await instance.snapshot({ dropCaches: true });
-						} finally {
-							if (!signal.aborted) await androidService('start');
-						}
-						})();
-						signal.throwIfAborted();
-						screen.inert = false;
-						eta.ready();
-						const bytes = await saveAndroidCheckpoint(checkpointIdentity, snapshot);
-						appendLog(`Saved local Android checkpoint: ${bytes} bytes\n`);
-						cacheMessage.textContent = `Startup saved on this device (${(bytes / 1048576).toFixed(0)} MiB). Later launches can skip Android initialization. Stopping still discards session changes.`;
-					} catch (cause) {
-						eta.invalidate();
-						appendLog(`Local checkpoint was not saved: ${String(cause)}\n`);
-						cacheMessage.textContent = 'Startup could not be saved. Later launches will initialize Android again. Download caching may still help.';
-					}
-					if (!signal.aborted) {
-						setPhase(5, 'Finalizing Android session…');
-						setBootProgress({ max: 1, value: 1 });
-					}
-				}
-				if (webgl && config.compile === 'speed' && (compiledFilesChanged || !compiledData)) {
+				if (config.compile === 'speed' && (compiledFilesChanged || !compiledData)) {
 					setPhase(5, 'Saving compiled apps for later WebGL launches…');
 					try {
 						const archive = await exportCompiledData(instance, signal);
@@ -884,14 +836,11 @@ ${android}logcat -d -t 80 -v brief || true`, undefined, AbortSignal.any([signal,
 					} catch (cause) { diagnostics.warn('compiled apps could not be saved', cause); }
 				}
 				signal.throwIfAborted();
-				screen.inert = false;
 				diagnostics.info('interaction verified', { ...interactionTimings, state: diagnosticState() });
-				setPhase(5, 'Applying browser appearance, clock and device settings…');
-				apkSession = { vm: instance, namespace, signal };
-				await deviceSettings.connect(apkSession);
+				screen.inert = false;
 				signal.throwIfAborted();
-				setPhase(5, 'Android interface ready');
-				setBootProgress({ max: 1, value: 1, label: 'Android interface ready' });
+				setPhase(5, launchApk ? (appOpened ? 'Linked app ready' : 'Android ready. The linked APK could not open.') : 'Android interface ready');
+				setBootProgress({ max: 1, value: 1, label: status.textContent ?? 'Android ready' });
 				light.classList.add('running');
 				eta.complete();
 				try {
@@ -904,7 +853,7 @@ ${android}logcat -d -t 80 -v brief || true`, undefined, AbortSignal.any([signal,
 				eta.invalidate(); etaRoute = 'cold'; needsCompilation = config.compile === 'speed'; configureEta();
 				appendLog(`Saved startup failed; starting Android normally: ${String(cause)}\n`);
 				cacheMessage.textContent = 'Saved startup could not resume. Starting Android normally and replacing it when ready.';
-				desktop?.dispose(); desktop = undefined;
+				displaySession?.dispose(); displaySession = undefined;
 				const failed = vm; vm = undefined;
 				await failed?.stop();
 				await forgetCheckpoint();
@@ -928,10 +877,16 @@ ${android}logcat -d -t 80 -v brief || true`, undefined, AbortSignal.any([signal,
 		busy = false;
 		controls();
 	}
-	if (apkSession && linkedApk) void installApp(linkedApk);
 }
 launch.addEventListener('click', () => { void boot(); });
 configureSession.addEventListener('click', () => { if (!busy && !vm) showSessionScreen('setup'); });
 start.addEventListener('click', () => { void boot(); });
 stop.addEventListener('click', () => { void shutdown().then(() => { status.textContent = 'Stopped'; }).catch(report); });
 controls();
+
+if (initialApkLaunch.mode === 'app') {
+	if (networkConfigurationError) {
+		launchError.textContent = networkConfigurationError;
+		launchError.hidden = false;
+	} else void boot();
+}

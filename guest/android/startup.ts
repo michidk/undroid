@@ -10,8 +10,8 @@ import type { StartupArtifact } from './startup-assets.ts';
 /** Rebind build-machine paths only for the immutable images verified by the build.
  * Keep the SDK's normal disk validation, including the deployment's HTTP validator.
  */
-export async function bindStartupDisks(snapshot: KernelSnapshot, artifact: StartupArtifact, urls: [string, string], signal?: AbortSignal): Promise<void> {
-	if (snapshot.disks.length !== 2 || snapshot.disks.some(disk => disk.gen !== 0) ||
+export async function bindStartupDisks(snapshot: KernelSnapshot, artifact: StartupArtifact, urls: readonly string[], signal?: AbortSignal): Promise<void> {
+	if (urls.length !== 1 || snapshot.disks.length !== 1 || snapshot.disks.some(disk => disk.gen !== 0) ||
 		(snapshot.cpus ?? 1) !== artifact.cpus || ('network' in snapshot.devices) !== artifact.network) {
 		throw new Error('Prebooted Android device configuration mismatch');
 	}

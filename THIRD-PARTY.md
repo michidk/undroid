@@ -103,22 +103,25 @@ SUCH DAMAGE.
 
 ## Android browser example
 
-The Pages example includes coi-serviceworker under the MIT license and
-[wland](https://github.com/pithings/wland) by Pooya Parsa under MPL-2.0 AND MIT,
-pinned to `0.1.0-261122-6617578`. Their license texts are copied into `licenses/`.
-The Wayland relay connects Android's hardware composer to the browser over vsock.
+The Pages example includes coi-serviceworker under the MIT license. Its license
+text is copied into `licenses/`.
 
 The Android example uses Manrope by Mikhail Sharanda and Mirko Velimirovic under
 the SIL Open Font License 1.1. Its font files and license are served in `fonts/`.
 
-Android 13 / LineageOS 20 system and vendor images come from the Waydroid project,
-pinned with source URLs and SHA-256 checksums in `guest/android/images.json`.
-They retain their original file notices and Android NOTICE files. Android and
-LineageOS source is available at <https://android.googlesource.com/>,
-<https://github.com/LineageOS> and <https://github.com/waydroid>.
-`pack-system.sh` removes unsupported 32-bit runtime libraries and older unused
-VNDK packages before EROFS compression; runtime configuration is applied only to
-the VM's disposable overlay.
+The Android 17 / LineageOS 24 ARM64 image and matching kernel use Aditya
+Salunkhe's [Wasmdroid fork](https://github.com/Aditya1404Sal/unkernel), pinned in
+`guest/android/images.json`. Its image recipe preserves Android NOTICE files,
+SELinux labels and package licenses. The underlying QEMU image is from
+[jqssun/android-lineage-qemu](https://github.com/jqssun/android-lineage-qemu).
+Android and LineageOS source is available at <https://android.googlesource.com/>
+and <https://github.com/LineageOS>.
+
+`guest/android/touch-input.ts` and its tests are adapted from the pinned fork's
+MIT-licensed Android input implementation, copyright Aditya Salunkhe. The image
+and kernel recipes retain their original GPL notices and contributor credits.
+See [the image recipe guide](guest/android/virtio/README.md) for source pins,
+image verification and development signing-key behavior.
 
 The separate Bionic compatibility fixture uses Termux's `aosp-libs` and
 `aosp-utils` Android 9.0.0-r76-5 packages pinned in `guest/android/pins.sh`.

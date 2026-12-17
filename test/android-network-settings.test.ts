@@ -29,3 +29,10 @@ test('HTTPS permits only loopback ws relays for local servers', () => {
 	}
 	for (const relay of ['ws://192.168.1.1/', 'ws://127.0.0.1.example/', 'ws://localhost.example/', 'ws://user:secret@localhost/']) assert.throws(() => parseNetworkSettings('wisp', relay, true));
 });
+
+test('APK links enable WISP over a remembered offline preference but respect explicit network choices', () => {
+	assert.equal(readNetworkSettings('?apk=https%3A%2F%2Fexample.com%2Fdemo.apk', 'net=off', true).mode, 'wisp');
+	assert.deepEqual(readNetworkSettings('?apk=https%3A%2F%2Fexample.com%2Fdemo.apk&net=off', 'net=wisp', true), { mode: 'offline' });
+	assert.deepEqual(readNetworkSettings('?apk=https%3A%2F%2Fexample.com%2Fdemo.apk', 'net=wisp&wisp=wss%3A%2F%2Frelay.example%2F', true),
+		{ mode: 'wisp', servers: ['wss://relay.example/'] });
+});

@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noUncheckedIndexedAccess": false
+  },
+  "include": [
+    "./*.mjs",
+    "../../js/jspi.d.ts"
+  ]
+}
