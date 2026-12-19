@@ -128,6 +128,10 @@ export async function openInstalledApp(session: ApkSession, name: string, onDisp
 	const resolved = await android(session, '/system/bin/cmd', ['package', 'resolve-activity', '--brief', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER', name]);
 	const component = resolved.trim().split('\n').at(-1) ?? '';
 	if (!/^[\w.]+\/[\w.$]+$/.test(component) || !component.startsWith(`${name}/`)) return false;
+	// A browser session can spend longer booting/downloading than Android's idle
+	// timeout. Wake it and dismiss the non-secure keyguard before starting an app.
+	await android(session, '/system/bin/input', ['keyevent', 'KEYCODE_WAKEUP']);
+	await android(session, '/system/bin/wm', ['dismiss-keyguard']);
 	const output = await android(session, '/system/bin/am', ['start', '-W', '-n', component]);
 	if (/Error:|Exception/.test(output)) throw new Error(output);
 	const activity = output.match(/^Activity:\s*(\S+)$/m)?.[1] ?? component;

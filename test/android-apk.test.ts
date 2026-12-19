@@ -151,3 +151,35 @@ test('only an exact bundled release with matching installed bytes skips installa
 	digest = '0'.repeat(64);
 	assert.equal(await verifiedBundledApp(session, url), undefined);
 });
+
+test('opening an app wakes a sleeping Android and dismisses keyguard before launch', async () => {
+	const commands: string[][] = [];
+	const session: ApkSession = { namespace: '42', signal: new AbortController().signal, vm: {
+		exec: async (_file, args) => {
+			commands.push([...args]);
+			let stdout = '';
+			if (args.includes('resolve-activity')) stdout = 'org.example.app/.MainActivity';
+			if (args.includes('-ec')) stdout = 'UNDROID_APP_READY';
+			return { exitCode: 0, stdout, stderr: '' };
+		},
+	} };
+	assert.equal(await openInstalledApp(session, 'org.example.app'), true);
+	const wake = commands.findIndex(args => args.includes('KEYCODE_WAKEUP'));
+	const unlock = commands.findIndex(args => args.includes('dismiss-keyguard'));
+	const launch = commands.findIndex(args => args.includes('-W'));
+	assert.ok(wake >= 0 && wake < unlock && unlock < launch);
+});
+
+test('a failed keyguard dismissal does not report or start the requested app', async () => {
+	let launched = false;
+	const session: ApkSession = { namespace: '42', signal: new AbortController().signal, vm: {
+		exec: async (_file, args) => {
+			launched ||= args.includes('-W');
+			return { exitCode: args.includes('dismiss-keyguard') ? 1 : 0,
+				stdout: args.includes('resolve-activity') ? 'org.example.app/.MainActivity' : '',
+				stderr: args.includes('dismiss-keyguard') ? 'Cannot dismiss keyguard' : '' };
+		},
+	} };
+	await assert.rejects(openInstalledApp(session, 'org.example.app'), /Cannot dismiss keyguard/);
+	assert.equal(launched, false);
+});

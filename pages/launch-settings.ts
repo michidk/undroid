@@ -19,7 +19,7 @@ export const windowsWispCommand = String.raw`py -3 -m venv undroid-wisp
 .\undroid-wisp\Scripts\python.exe -m wisp.server --host 127.0.0.1 --port 8080`;
 
 export const launchSettingsKey = 'undroid-launch-settings-v1';
-const launchDefaults = { cpus: '2', display: 'standard', graphics: 'webgl', compile: 'off' };
+export const launchDefaults = { cpus: '2', display: 'standard', graphics: 'webgl', compile: 'off' };
 export function parseLaunchSettings(value: unknown) {
 	if (!value || typeof value !== 'object' ||
 		!('cpus' in value) || !androidCpuCounts.some(cpu => String(cpu) === value.cpus) ||
@@ -33,11 +33,15 @@ export function parseLaunchSettings(value: unknown) {
 	return { cpus, display: display.id, graphics: value.graphics, compile: value.compile };
 }
 
-/** URL settings override each saved field, including an explicit invalid value
- * which the existing setup controls/launch validator must reject. */
+export function hasLaunchConfiguration(search: URLSearchParams): boolean {
+	return ['cpus', 'display', 'graphics', 'compile', 'net', 'wisp', 'apk', 'config'].some(key => search.has(key));
+}
+
+/** Shared configurations use product defaults for omitted fields. Bare visits
+ * restore saved preferences. Explicit invalid values still reach validation. */
 export function readLaunchSettings(search: URLSearchParams, saved: string | null) {
 	let settings = launchDefaults;
-	try { if (saved) settings = parseLaunchSettings(JSON.parse(saved)); } catch { /* Corrupt preferences cannot prevent setup. */ }
+	try { if (saved && !hasLaunchConfiguration(search)) settings = parseLaunchSettings(JSON.parse(saved)); } catch { /* Corrupt preferences cannot prevent setup. */ }
 	return { cpus: search.get('cpus') ?? settings.cpus, display: search.get('display') ?? settings.display,
 		graphics: search.get('graphics') ?? settings.graphics, compile: search.get('compile') ?? settings.compile };
 }

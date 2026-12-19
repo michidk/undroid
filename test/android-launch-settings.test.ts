@@ -7,7 +7,7 @@ import { parseLaunchSettings, readLaunchSettings } from '../pages/launch-setting
 test('successful setup restores all fields and each URL value takes precedence', () => {
 	const saved = JSON.stringify(parseLaunchSettings({ cpus: '4', display: 'small', graphics: 'webgl', compile: 'speed' }));
 	assert.deepEqual(readLaunchSettings(new URLSearchParams(), saved), { cpus: '4', display: 'small', graphics: 'webgl', compile: 'speed' });
-	assert.deepEqual(readLaunchSettings(new URLSearchParams('cpus=1&graphics=webgl'), saved), { cpus: '1', display: 'small', graphics: 'webgl', compile: 'speed' });
+	assert.deepEqual(readLaunchSettings(new URLSearchParams('cpus=1&graphics=webgl'), saved), { cpus: '1', display: 'standard', graphics: 'webgl', compile: 'off' });
 	assert.equal(readLaunchSettings(new URLSearchParams('cpus=invalid'), saved).cpus, 'invalid');
 });
 test('corrupt saved settings fall back to defaults without hiding explicit URL settings', () => {

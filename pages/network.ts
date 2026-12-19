@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Michael Lohr <michael@lohr.dev>
+import { hasLaunchConfiguration } from './launch-settings.ts';
+
 export const DEFAULT_RELAYS = ['wss://wisp.mercurywork.shop/', 'wss://anura.pro/'];
 export type NetworkSettings = { mode: 'offline' } | { mode: 'wisp'; servers: string[] };
 
@@ -22,9 +24,8 @@ export function parseNetworkSettings(mode: string, relayText: string, secure: bo
 
 export function readNetworkSettings(search: string, saved: string | null, secure: boolean): NetworkSettings {
 	const supplied = new URLSearchParams(search);
-	const params = supplied.has('net') || supplied.has('wisp') ? supplied : new URLSearchParams(saved ?? '');
-	let mode = params.get('net') ?? 'wisp';
-	if (supplied.has('apk') && !supplied.has('net') && !supplied.has('wisp') && (mode === 'off' || mode === 'offline')) mode = 'wisp';
+	const params = hasLaunchConfiguration(supplied) ? supplied : new URLSearchParams(saved ?? '');
+	const mode = params.get('net') ?? 'wisp';
 	if (mode !== 'off' && mode !== 'offline' && mode !== 'wisp') throw new Error('The link contains an unsupported network mode.');
 	const servers = params.has('wisp') ? params.getAll('wisp') : DEFAULT_RELAYS;
 	return parseNetworkSettings(mode === 'off' ? 'offline' : mode, servers.join('\n'), secure);

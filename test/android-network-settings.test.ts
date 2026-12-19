@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Michael Lohr <michael@lohr.dev>
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseNetworkSettings, readNetworkSettings, networkSearch } from '../pages/network.ts';
+import { DEFAULT_RELAYS, parseNetworkSettings, readNetworkSettings, networkSearch } from '../pages/network.ts';
 
 test('a shared link overrides local relays and round trips multiple endpoints', () => {
 	const settings = parseNetworkSettings('wisp', 'wss://one.example/relay\nwss://two.example/', true);
@@ -34,5 +34,5 @@ test('APK links enable WISP over a remembered offline preference but respect exp
 	assert.equal(readNetworkSettings('?apk=https%3A%2F%2Fexample.com%2Fdemo.apk', 'net=off', true).mode, 'wisp');
 	assert.deepEqual(readNetworkSettings('?apk=https%3A%2F%2Fexample.com%2Fdemo.apk&net=off', 'net=wisp', true), { mode: 'offline' });
 	assert.deepEqual(readNetworkSettings('?apk=https%3A%2F%2Fexample.com%2Fdemo.apk', 'net=wisp&wisp=wss%3A%2F%2Frelay.example%2F', true),
-		{ mode: 'wisp', servers: ['wss://relay.example/'] });
+		{ mode: 'wisp', servers: DEFAULT_RELAYS });
 });

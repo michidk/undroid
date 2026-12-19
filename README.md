@@ -57,7 +57,8 @@ it initializes Android again. Startup ETA ranges learn from successful visible
 launches on your device.
 
 CPU, display, graphics and compilation preferences are remembered after a
-successful launch. Explicit URL parameters override each saved preference.
+successful launch. Shared configuration links override saved preferences, using
+product defaults for omitted fields.
 Changing CPU count, display size or compilation settings may require a new
 initialization.
 
@@ -138,6 +139,10 @@ Use the setup controls or share a link with these parameters:
 | `wisp` | WebSocket relay URL | Set a relay; repeat for multiple endpoints |
 
 For example, [open setup with two CPUs and a small display](https://michidk.github.io/undroid/?cpus=2&display=small&graphics=webgl).
+Copied links omit default settings. A shared link uses product defaults for omitted
+fields, regardless of the recipient's saved preferences. Default Home links use
+`?config=default` to distinguish them from visits that restore saved preferences.
+
 For APK links, the UI's share action handles URL encoding. For example:
 
 ```text
