@@ -807,6 +807,11 @@ ${android}logcat -d -t 80 -v brief || true`, undefined, AbortSignal.any([signal,
 				apkSession = { vm: instance, namespace, signal };
 				await deviceSettings.connect(apkSession);
 				if (launchApk) {
+					await exec(`nsenter -t ${namespace} -m -p /system/bin/settings put system screen_off_timeout 2147483647
+nsenter -t ${namespace} -m -p /system/bin/input keyevent KEYCODE_WAKEUP
+nsenter -t ${namespace} -m -p /system/bin/wm dismiss-keyguard`);
+				}
+				if (launchApk) {
 					const reveal = () => {
 						if (signal.aborted || controller !== session) return;
 						displayShown = true;
@@ -815,7 +820,9 @@ ${android}logcat -d -t 80 -v brief || true`, undefined, AbortSignal.any([signal,
 					};
 					appOpened = await installApp(launchApk, { direct: true, download: apkDownload, onDisplayed: reveal, onProgress: label => setPhase(4, label) });
 					signal.throwIfAborted();
-					if (!appOpened) await exec(`nsenter -t ${namespace} -m -p /system/bin/am start -a android.intent.action.MAIN -c android.intent.category.HOME`);
+					if (!appOpened) {
+						await exec(`nsenter -t ${namespace} -m -p /system/bin/am start -a android.intent.action.MAIN -c android.intent.category.HOME`);
+					}
 					reveal();
 				}
 				{
@@ -839,7 +846,7 @@ ${android}logcat -d -t 80 -v brief || true`, undefined, AbortSignal.any([signal,
 				diagnostics.info('interaction verified', { ...interactionTimings, state: diagnosticState() });
 				screen.inert = false;
 				signal.throwIfAborted();
-				setPhase(5, launchApk ? (appOpened ? 'Linked app ready' : 'Android ready. The linked APK could not open.') : 'Android interface ready');
+				setPhase(5, launchApk ? (appOpened ? 'Linked app ready' : (apkMessage.textContent || 'The linked app could not open.')) : 'Android interface ready');
 				setBootProgress({ max: 1, value: 1, label: status.textContent ?? 'Android ready' });
 				light.classList.add('running');
 				eta.complete();

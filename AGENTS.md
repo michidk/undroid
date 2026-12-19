@@ -36,8 +36,8 @@ Keep the project focused on that experience and preserve upstream attribution.
   compact. Open the stock launcher with three-button navigation by default. APK links
   auto-start Android, skip Settings/Home warm-up and open the target app; keep the
   launcher installed as the Home/recovery fallback.
-- Save launch preferences only after successful readiness. Explicit URL values
-  override saved fields, including invalid values that must be rejected.
+- Save launch preferences only after successful readiness. Shared configuration
+  URLs use product defaults for omitted fields and override saved preferences. Bare visits restore saved preferences. Reject invalid URL values.
 - Setup offers Home or an APK URL as the startup target. Copy configuration below
   Launch uses current controls, including unsaved edits; Home links omit `apk`.
 - Accept local `.apk` files and HTTPS APK URLs. Keep the picker filtered to `.apk`

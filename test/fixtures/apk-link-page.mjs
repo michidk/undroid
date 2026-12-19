@@ -48,10 +48,10 @@ if (expected === 'config-share') {
 	const link = new URL(copied[0]);
 	assert.equal(link.searchParams.get('cpus'), '8');
 	assert.equal(link.searchParams.get('display'), '1440p');
-	assert.equal(link.searchParams.get('graphics'), 'webgl');
+	assert.equal(link.searchParams.get('graphics'), null);
 	assert.equal(link.searchParams.get('compile'), 'speed');
 	assert.equal(link.searchParams.get('apk'), apk);
-	assert.equal(link.searchParams.get('net'), 'wisp');
+	assert.equal(link.searchParams.get('net'), null);
 	assert.deepEqual(link.searchParams.getAll('wisp'), ['wss://one.test/', 'wss://two.test/']);
 	assert.equal(document.getElementById('config-link-message').textContent, 'Configuration link copied.');
 	changeTarget('desktop');
