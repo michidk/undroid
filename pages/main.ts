@@ -51,9 +51,10 @@ graphicsMode.value = rememberedSetup.graphics;
 const cpuMode = element('cpu-mode', HTMLSelectElement);
 const displayMode = element('display-mode', HTMLSelectElement);
 const compileMode = element('compile-mode', HTMLSelectElement);
+const memoryMode = element('memory-mode', HTMLSelectElement);
 const performanceMessage = element('performance-message', HTMLParagraphElement);
 const displaySize = element('display-size', HTMLOutputElement);
-for (const [control, name, fallback] of [[cpuMode, 'cpus', rememberedSetup.cpus], [displayMode, 'display', rememberedSetup.display], [compileMode, 'compile', rememberedSetup.compile]] as const) {
+for (const [control, name, fallback] of [[cpuMode, 'cpus', rememberedSetup.cpus], [displayMode, 'display', rememberedSetup.display], [compileMode, 'compile', rememberedSetup.compile], [memoryMode, 'memory', rememberedSetup.memory ?? 'normal']] as const) {
 	control.value = fallback;
 	control.addEventListener('change', () => {
 		const url = new URL(location.href);
@@ -236,7 +237,7 @@ function queueApk(url: string): void {
 }
 function configuredSessionUrl(target: ApkLaunch = readLaunchTarget(launchTarget.value, launchApkUrl.value)): URL {
 	return sessionLink(new URL(location.href), {
-		cpus: cpuMode.value, display: displayMode.value, graphics: graphicsMode.value, compile: compileMode.value,
+		cpus: cpuMode.value, display: displayMode.value, graphics: graphicsMode.value, compile: compileMode.value, memory: memoryMode.value,
 	}, parseNetworkSettings(networkMode.value, relays.value, secure), target);
 }
 copyConfig.addEventListener('click', () => {
@@ -339,7 +340,7 @@ function controls(): void {
 	for (const input of [launchTarget, launchApkUrl, copyConfig]) input.disabled = busy || !!vm;
 	for (const input of document.querySelectorAll('input[name="performance-preset"]')) if (input instanceof HTMLInputElement) input.disabled = busy || !!vm;
 	graphicsMode.disabled = busy || !!vm;
-	for (const control of [cpuMode, displayMode, compileMode]) control.disabled = busy || !!vm;
+	for (const control of [cpuMode, displayMode, compileMode, memoryMode]) control.disabled = busy || !!vm;
 	stop.disabled = !controller;
 	clearStartup.disabled = busy || !!vm;
 	apkFile.disabled = !apkSession || installing;
@@ -401,7 +402,7 @@ async function boot(): Promise<void> {
 	launchError.hidden = true;
 	showSessionScreen('workspace');
 	const network = networkSettings;
-	diagnostics.begin({ graphics: graphicsMode.value, cpus: cpuMode.value, display: displayMode.value, compile: compileMode.value, network: network.mode, relayCount: network.mode === 'wisp' ? network.servers.length : 0 });
+	diagnostics.begin({ graphics: graphicsMode.value, cpus: cpuMode.value, display: displayMode.value, compile: compileMode.value, memory: memoryMode.value, network: network.mode, relayCount: network.mode === 'wisp' ? network.servers.length : 0 });
 	clearInterval(diagnosticsTicker);
 	diagnosticsTicker = setInterval(() => diagnostics.info('session heartbeat', diagnosticState()), 10000);
 	busy = true;
@@ -851,7 +852,7 @@ nsenter -t ${namespace} -m -p /system/bin/wm dismiss-keyguard`);
 				light.classList.add('running');
 				eta.complete();
 				try {
-					const settings = parseLaunchSettings({ cpus: cpuMode.value, display: displayMode.value, graphics: graphicsMode.value, compile: compileMode.value });
+					const settings = parseLaunchSettings({ cpus: cpuMode.value, display: displayMode.value, graphics: graphicsMode.value, compile: compileMode.value, memory: memoryMode.value });
 					localStorage.setItem(launchSettingsKey, JSON.stringify(settings));
 				} catch (cause) { diagnostics.warn('successful setup could not be remembered', cause); }
 				break;

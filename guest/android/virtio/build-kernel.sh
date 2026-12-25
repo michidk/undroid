@@ -7,6 +7,7 @@ root="$(cd "$(dirname "$0")/../../.." && pwd)"
 [ "$(df -Pk "$root" | awk 'NR==2 {print $4}')" -ge 58593750 ] || { echo 'Keep at least 60 GB free before building Android kernels' >&2; exit 1; }
 python3 "$root/guest/android/prepare-system.py"
 source_root="$root/vendor/android/source"
+python3 "$root/guest/android/virtio/update-kernel.py" "$source_root"
 export KW_BUILD="${KW_BUILD:-$root/vendor/build}"
 export KOUT="${KOUT:-$KW_BUILD/kernel}"
 export KOUT_SMP="${KOUT_SMP:-$KW_BUILD/kernel-smp}"

@@ -13,11 +13,11 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
-import { CowDisk, HttpBase, SparseBase, ZeroBase, type BlockDevice, type DiskBase, type DiskSnapshotState, type OverlayStore, type StoreIndex } from "../js/core/block.ts";
+import { BaseDisk, CowDisk, HttpBase, SparseBase, ZeroBase, type BlockDevice, type DiskBase, type DiskSnapshotState, type OverlayStore, type StoreIndex } from "../js/core/block.ts";
 import { snapshotDiskMismatch } from "../js/core/snapshot.ts";
 import { decodeKwsparse, encodeKwsparse, readKwsparse } from "../js/core/kwsparse.ts";
 import { IRQ_SYNC, Kernel } from "../js/core/kernel.ts";
-import { FileDisk, createImageFromKwsparse } from "../js/node/disk.ts";
+import { FileBase, FileDisk, createImageFromKwsparse } from "../js/node/disk.ts";
 
 const B = 4096;
 
@@ -727,5 +727,109 @@ test("HttpBase background: it waits while reads keep the image busy, and skips c
 		assert.deepEqual(b.read(4 * MiB - 4096, 4096), s.img.subarray(4 * MiB - 4096, 4 * MiB));
 	} finally {
 		await s.close();
+	}
+});
+
+test("CowDisk and BaseDisk: untouched ranges read directly through DiskBase.readInto; overlay writes fall back cleanly", async (t) => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kwblk-direct-"));
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	const file = path.join(dir, "base.img");
+	const img = new Uint8Array(4 * B);
+	for (let b = 0; b < 4; b++) img.set(fill(b + 1), b * B);
+	fs.writeFileSync(file, img);
+
+	const fileBase = new FileBase(file);
+	t.after(() => fileBase.close());
+	let readCalls = 0, readIntoCalls = 0;
+	const spyBase: DiskBase = {
+		size: fileBase.size,
+		read(off, len) {
+			readCalls++;
+			return fileBase.read(off, len);
+		},
+		readInto(off, views) {
+			readIntoCalls++;
+			return fileBase.readInto(off, views);
+		},
+	};
+	const cow = new CowDisk(spyBase);
+
+	// Untouched multi-view read uses readInto directly without calling read().
+	const v0 = new Uint8Array(B), v1 = new Uint8Array(B);
+	await cow.read(0, [v0, v1]);
+	assert.equal(readIntoCalls, 1);
+	assert.equal(readCalls, 0);
+	assert.deepEqual(v0, fill(1));
+	assert.deepEqual(v1, fill(2));
+
+	// Write block 1 to overlay; untouched blocks 2..3 still take readInto.
+	await wr(cow, B, fill(0x99));
+	const v2 = new Uint8Array(B), v3 = new Uint8Array(B);
+	await cow.read(2 * B, [v2, v3]);
+	assert.equal(readIntoCalls, 2);
+	assert.equal(readCalls, 0);
+	assert.deepEqual(v2, fill(3));
+	assert.deepEqual(v3, fill(4));
+
+	// Spanning written block 1 falls back and merges base + overlay.
+	const mixed = await rd(cow, 0, 3 * B);
+	assert.equal(readIntoCalls, 2);
+	assert.equal(readCalls, 1);
+	assert.deepEqual(mixed.subarray(0, B), fill(1));
+	assert.deepEqual(mixed.subarray(B, 2 * B), fill(0x99));
+	assert.deepEqual(mixed.subarray(2 * B, 3 * B), fill(3));
+
+	// BaseDisk also forwards directly to readInto.
+	const bd = new BaseDisk(spyBase);
+	const bv0 = new Uint8Array(B), bv1 = new Uint8Array(B);
+	await bd.read(B, [bv0, bv1]);
+	assert.equal(readIntoCalls, 3);
+	assert.equal(readCalls, 1);
+	assert.deepEqual(bv0, fill(2));
+	assert.deepEqual(bv1, fill(3));
+
+	// ZeroBase.readInto zeroes views directly.
+	const zcow = new CowDisk(new ZeroBase(2 * B));
+	const zv = new Uint8Array(B).fill(0x5a);
+	await zcow.read(0, [zv]);
+	assert.deepEqual(zv, new Uint8Array(B));
+});
+
+test("CowDisk and BaseDisk: a base subclass that overrides only read() is not bypassed by the inherited readInto", async (t) => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kwblk-override-"));
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	const file = path.join(dir, "base.img");
+	fs.writeFileSync(file, fill(1));
+
+	class XorBase extends FileBase {
+		override read(off: number, len: number): Uint8Array {
+			return super.read(off, len).map((x) => x ^ 0xff);
+		}
+	}
+	class OnesBase extends ZeroBase {
+		override read(_off: number, len: number): Uint8Array {
+			return new Uint8Array(len).fill(1);
+		}
+	}
+	// Overriding both keeps the direct path.
+	class BothBase extends OnesBase {
+		override readInto(_off: number, views: Uint8Array[]): void {
+			for (const v of views) v.fill(2);
+		}
+	}
+	const xor = new XorBase(file);
+	t.after(() => xor.close());
+	const cases: Array<[DiskBase, Uint8Array]> = [
+		[xor, fill(1).map((x) => x ^ 0xff)],
+		[new OnesBase(B), new Uint8Array(B).fill(1)],
+		[new BothBase(B), new Uint8Array(B).fill(2)],
+	];
+	for (const [base, want] of cases) {
+		for (const disk of [new CowDisk(base), new BaseDisk(base)]) {
+			const a = new Uint8Array(512), b = new Uint8Array(B - 512);
+			await disk.read(0, [a, b]);
+			assert.deepEqual(a, want.subarray(0, 512));
+			assert.deepEqual(b, want.subarray(512));
+		}
 	}
 });

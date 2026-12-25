@@ -64,6 +64,8 @@ function App() {
 							<Field id="graphics-mode" label="Graphics"><NativeSelect id="graphics-mode" defaultValue="webgl"><NativeSelectOption value="webgl">WebGL · default</NativeSelectOption></NativeSelect></Field>
 							<p id="graphics-message" className="hint" role="status">Android displays directly through virtio-gpu and WebGL2. Hardware acceleration depends on your browser.</p>
 
+							<Field id="memory-mode" label="Android memory behavior"><NativeSelect id="memory-mode" defaultValue="normal"><NativeSelectOption value="normal">Standard</NativeSelectOption><NativeSelectOption value="low">Low memory · fewer background apps</NativeSelectOption></NativeSelect></Field>
+							<p className="hint">Low-memory mode reduces background retention. Apps may reload more often.</p>
 							<Field id="compile-mode" label="Prepare built-in apps"><NativeSelect id="compile-mode"><NativeSelectOption value="off">Standard startup</NativeSelectOption><NativeSelectOption value="speed">Compile Settings, Launcher and SystemUI</NativeSelectOption></NativeSelect></Field>
 							<p id="performance-message" className="hint">Changing settings initializes Android again. App preparation can take tens of minutes; use at least 2 cores. Later software launches can reuse the saved startup.</p>
 						</Section>

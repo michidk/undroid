@@ -229,3 +229,12 @@ test('opening the workspace and returning to setup keeps mounted controls and th
 	expect(changes).toBe(1);
 	expect(document.querySelector<HTMLElement>('.device-area')?.hidden).toBe(true);
 });
+
+
+test('Android low-memory behavior is opt-in in advanced settings', () => {
+    const select = document.getElementById('memory-mode');
+    if (!(select instanceof HTMLSelectElement)) throw new Error('Missing memory policy control');
+    expect(select.value).toBe('normal');
+    expect([...select.options].map(option => option.value)).toEqual(['normal', 'low']);
+    expect(select.options[1]?.textContent).toContain('fewer background apps');
+});

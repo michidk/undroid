@@ -47,3 +47,13 @@ test('default Home links explicitly select defaults over saved preferences', () 
 	assert.deepEqual(readLaunchSettings(url.searchParams, JSON.stringify(performance)), launchDefaults);
 	assert.deepEqual(readNetworkSettings(url.search, 'net=off', true), { mode: 'wisp', servers: DEFAULT_RELAYS });
 });
+
+
+test('configuration links retain low-memory mode and omit standard mode', () => {
+    const normal = { cpus: '2', display: 'standard', graphics: 'webgl', compile: 'off' };
+    const network = { mode: 'offline' as const };
+    const low = sessionLink(new URL('https://example.test/'), { ...normal, memory: 'low' }, network, { mode: 'desktop' });
+    assert.equal(low.searchParams.get('memory'), 'low');
+    const standard = sessionLink(low, { ...normal, memory: 'normal' }, network, { mode: 'desktop' });
+    assert.equal(standard.searchParams.has('memory'), false);
+});

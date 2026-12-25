@@ -29,6 +29,8 @@ export interface CpuInit {
 	cpu: number;
 	/** The idle task (kw_secondary_entry's argument). */
 	idle: bigint;
+	/** Standby worker: wait for [0] = 1, then take the idle task from word 1. */
+	go?: Int32Array;
 	/**
 	 * The kernel is a restored snapshot: enter kw_secondary_resume, which
 	 * runs the CPU's saved idle task on, instead of kw_secondary_entry
@@ -173,7 +175,7 @@ export async function runCpu(init: CpuInit, port: CpuPort): Promise<void> {
 	};
 	const fatal = (msg: string) => {
 		port.post({ t: "fatal", msg: `CPU ${cpu}: ${msg}` });
-		stopCpu0();
+		if (!init.go || Atomics.compareExchange(init.go, 0, 0, 2) !== 0) stopCpu0();
 	};
 	// JSPI is per thread in principle (a browser's worker may lack what its page has).
 	if (typeof WebAssembly.Suspending !== "function" || typeof WebAssembly.promising !== "function") {
@@ -333,6 +335,19 @@ export async function runCpu(init: CpuInit, port: CpuPort): Promise<void> {
 	jit.attach(ex);
 	retFromFork = WebAssembly.promising(ex.ret_from_fork as (...args: unknown[]) => unknown) as typeof retFromFork;
 	const entry = WebAssembly.promising(ex[entryName] as (idle: bigint) => unknown);
+	let idle = init.idle;
+	if (init.go) {
+		const go = init.go;
+		// Pending waitAsync alone does not keep a Node worker alive.
+		const alive = setInterval(() => {}, 1 << 30);
+		try {
+			while (Atomics.load(go, 0) === 0) {
+				const w = Atomics.waitAsync(go, 0, 0);
+				if (w.async) await w.value;
+			}
+			idle = new BigInt64Array(go.buffer)[1]!;
+		} finally { clearInterval(alive); }
+	}
 	port.post({ t: "running" });
-	entry(init.idle).then(() => trap(new Error(`${entryName} returned`)), trap);
+	entry(idle).then(() => trap(new Error(`${entryName} returned`)), trap);
 }

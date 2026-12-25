@@ -1,0 +1,351 @@
+--- a/kernel/patches/linux/wasm-add-the-Wasm-WebAssembly-architecture.patch
++++ b/kernel/patches/linux/wasm-add-the-Wasm-WebAssembly-architecture.patch
+@@ -1396,7 +1396,7 @@
+ +struct pt_regs;
+ +
+ +/* Run pending timer/host interrupts if irqs are enabled in @regs' context. */
+-+void wasm_poll_irqs(struct pt_regs *regs);
+++bool wasm_poll_irqs(struct pt_regs *regs);
+ +/* Nanoseconds until the next timer expiry, -1 if none. */
+ +long long wasm_timer_timeout(void);
+ +
+@@ -3451,15 +3451,21 @@
+ new file mode 100644
+ --- /dev/null
+ +++ b/arch/wasm/include/asm/time.h
+-@@ -0,0 +1,19 @@
++@@ -0,0 +1,25 @@
+ +/* SPDX-License-Identifier: GPL-2.0-only */
+ +
+ +#ifndef _ASM_WASM_TIME_H
+ +#define _ASM_WASM_TIME_H
+ +
+-+#ifdef CONFIG_SMP
+ +#include <linux/percpu.h>
+ +
+++/* Why the running user slice is to be cut anew (traps.c): */
+++#define KW_RECUT_TIMER	1	/* the clockevent was programmed (time.c) */
+++#define KW_RECUT_GAP	2	/* the CPU waited idle, blocked or yielded to the host (irq.c, wait.c) */
+++DECLARE_PER_CPU(u8, kw_slice_recut);
+++
+++#ifdef CONFIG_SMP
+++
+ +/* Expiry (monotonic ns) of this CPU's one-shot clockevent, or -1. */
+ +DECLARE_PER_CPU(long long, kw_timer_expiry);
+ +#define wasm_timer_expiry (*this_cpu_ptr(&kw_timer_expiry))
+@@ -5730,7 +5736,7 @@
+ new file mode 100644
+ --- /dev/null
+ +++ b/arch/wasm/kernel/irq.c
+-@@ -0,0 +1,320 @@
++@@ -0,0 +1,327 @@
+ +/* SPDX-License-Identifier: GPL-2.0-only */
+ +/*
+ + * Interrupts. There is no asynchronous delivery: pending "interrupts" (the
+@@ -5872,14 +5878,15 @@
+ +}
+ +
+ +/* Caller did irqentry_enter*(): we are "in the interrupt" with irqs off. */
+-+void wasm_poll_irqs(struct pt_regs *regs)
+++/* True if anything was pending. */
+++bool wasm_poll_irqs(struct pt_regs *regs)
+ +{
+ +	struct pt_regs *old_regs;
+ +	u32 pending = wasm_pending_irqs();
+ +	int irq;
+ +
+ +	if (!pending)
+-+		return;
+++		return false;
+ +
+ +	irq_enter_rcu();
+ +	old_regs = set_irq_regs(regs);
+@@ -5897,6 +5904,7 @@
+ +			generic_handle_irq(irq);
+ +	set_irq_regs(old_regs);
+ +	irq_exit_rcu();
+++	return true;
+ +}
+ +
+ +/* Calls of cond_resched() per poll: reading the clock is a host call. */
+@@ -5975,6 +5983,8 @@
+ +	 * SMP: once CPU 0 holds every other CPU here (park.c, the rendezvous).
+ +	 */
+ +	if (unlikely(READ_ONCE(kw_park_final))) {
+++		/* A park cycle; the tick may stay programmed across it. */
+++		__this_cpu_or(kw_slice_recut, KW_RECUT_GAP);
+ +#ifdef CONFIG_SMP
+ +		if (kw_park_rendezvous())
+ +			return;
+@@ -5994,6 +6004,7 @@
+ +	/* Stacks of tasks that moved away: dropped before this CPU sleeps. */
+ +	kw_stack_drain();
+ +	if (!kw_irq_pending() && timeout != 0) {
+++		__this_cpu_or(kw_slice_recut, KW_RECUT_GAP);
+ +		if (smp_processor_id() == 0)
+ +			kw_idle(timeout);	/* the host's devices may wake it too */
+ +		else
+@@ -6002,8 +6013,10 @@
+ +							    0, timeout);
+ +	}
+ +#else
+-+	if (!READ_ONCE(wasm_host_irqs) && timeout != 0)
+++	if (!READ_ONCE(wasm_host_irqs) && timeout != 0) {
+++		__this_cpu_or(kw_slice_recut, KW_RECUT_GAP);
+ +		kw_idle(timeout);
+++	}
+ +#endif
+ +
+ +	state = irqentry_enter(&regs);
+@@ -9509,7 +9522,7 @@
+ new file mode 100644
+ --- /dev/null
+ +++ b/arch/wasm/kernel/time.c
+-@@ -0,0 +1,124 @@
++@@ -0,0 +1,125 @@
+ +/* SPDX-License-Identifier: GPL-2.0-only */
+ +
+ +#include <linux/clocksource.h>
+@@ -9549,6 +9562,7 @@
+ +static int wasm_clockevent_set_next_event(unsigned long delta,
+ +					  struct clock_event_device *dev)
+ +{
+++	__this_cpu_or(kw_slice_recut, KW_RECUT_TIMER);
+ +	WRITE_ONCE(wasm_timer_expiry,
+ +		   (long long)wasm_cpu_clock_get_monotonic() + delta);
+ +	return 0;
+@@ -9638,7 +9652,7 @@
+ new file mode 100644
+ --- /dev/null
+ +++ b/arch/wasm/kernel/traps.c
+-@@ -0,0 +1,259 @@
++@@ -0,0 +1,385 @@
+ +/* SPDX-License-Identifier: GPL-2.0-only */
+ +/*
+ + * User mode: the "return to user" path of every user task is a loop around
+@@ -9649,6 +9663,7 @@
+ +#include <linux/entry-common.h>
+ +#include <linux/irq-entry-common.h>
+ +#include <linux/kw_park.h>
+++#include <linux/math64.h>
+ +#include <linux/nospec.h>
+ +#include <linux/ptrace.h>
+ +#include <linux/sched.h>
+@@ -9662,6 +9677,7 @@
+ +#include <asm/kwprof.h>
+ +#include <asm/park.h>
+ +#include <asm/syscall.h>
+++#include <asm/time.h>
+ +#include <asm/tlbflush.h>
+ +#include <asm/wasm.h>
+ +
+@@ -9686,6 +9702,110 @@
+ +static u64 last_yield_ns;
+ +#endif
+ +
+++/*
+++ * The CPU's timer is only checked between slices, so a slice is cut to end
+++ * about when the timer expires: from the time left and the rate at which
+++ * this CPU used its budget lately (user instructions, and KW_ENTRY_COST for
+++ * each syscall and fault). The rate is the highest one measured, lowered by
+++ * 1/16 at each measurement, so that one slice with a sleep in it hardly
+++ * lowers it. When it is too high the slice ends late (at most as late as an
+++ * uncut one), when it is too low the slice ends early and the rest of the
+++ * wait gets a slice of its own. On a coarse clock (100 us in a page that is
+++ * not cross-origin isolated) a slice cut to a timer less than one step away
+++ * is cut the same way again at each refill until the clock steps.
+++ */
+++#define KW_SLICE_MIN	2000ULL
+++/* Slices are added up until they last this long, then measure the rate. */
+++#define KW_SLICE_RATED_NS	(20 * NSEC_PER_USEC)
+++/*
+++ * The lowest rate assumed, a budget of about 50 million a second, so that
+++ * a rate measured in a slow phase does not cut the slices of faster code
+++ * after it far too short, each at the cost of a clock read. Code slower
+++ * than that ends its slices late.
+++ */
+++#define KW_RATE_MIN	50
+++
+++struct kw_slice {
+++	u64 start_ns;
+++	u64 start_budget;
+++	/* start_* belong to the running slice. */
+++	bool measuring;
+++	/* Slices measured so far, not yet KW_SLICE_RATED_NS long together. */
+++	u64 sum_ns;
+++	u64 sum_used;
+++	/* Budget used per 1024 ns. */
+++	u32 rate;
+++};
+++static DEFINE_PER_CPU(struct kw_slice, kw_slice) = { .rate = 400 };
+++
+++DEFINE_PER_CPU(u8, kw_slice_recut);
+++
+++/* The slice, or the part of it since the last cut, ended at @now: what it says about the rate. */
+++static void kw_slice_rate(struct kw_cpu *cpu, u64 now)
+++{
+++	struct kw_slice *slice = this_cpu_ptr(&kw_slice);
+++	u64 used = slice->start_budget - min(slice->start_budget, cpu->budget);
+++	u64 rate;
+++
+++	if (!slice->measuring)
+++		return;
+++	slice->measuring = false;
+++	/* A clock that went back has nothing to count; equal readings (a coarse clock) do. */
+++	if ((s64)(now - slice->start_ns) < 0) {
+++		slice->sum_ns = 0;
+++		slice->sum_used = 0;
+++		return;
+++	}
+++	slice->sum_ns += now - slice->start_ns;
+++	slice->sum_used += used;
+++	if (slice->sum_ns < KW_SLICE_RATED_NS)
+++		return;
+++	slice->rate = max_t(u32, slice->rate - slice->rate / 16, KW_RATE_MIN);
+++	rate = div64_u64(slice->sum_used << 10, slice->sum_ns);
+++	if (rate > slice->rate)
+++		slice->rate = min_t(u64, rate, 1U << 20);
+++	slice->sum_ns = 0;
+++	slice->sum_used = 0;
+++}
+++
+++/*
+++ * Lower cpu->budget to what fits before the timer expires, but not below
+++ * KW_SLICE_MIN unless less is left. Cut anew after the timer was set, the
+++ * slice keeps the work it did so far for the rate; after an idle wait, a
+++ * wait for another CPU or a host yield, neither it nor the slices summed so
+++ * far count. A recut never lengthens a slice: after the timer moved later
+++ * the slice ends early once, and the refill cuts afresh. @now: a clock
+++ * reading still current, or 0 to read the clock (also after any recut).
+++ */
+++static void kw_slice_cut(struct kw_cpu *cpu, u64 now)
+++{
+++	struct kw_slice *slice = this_cpu_ptr(&kw_slice);
+++	long long expiry = READ_ONCE(wasm_timer_expiry);
+++	u8 recut = __this_cpu_read(kw_slice_recut);
+++
+++	__this_cpu_write(kw_slice_recut, 0);
+++	if (recut & KW_RECUT_GAP) {
+++		slice->measuring = false;
+++		slice->sum_ns = 0;
+++		slice->sum_used = 0;
+++	}
+++	/* No timer, or nothing left to cut (the refill cuts). */
+++	if (expiry < 0 || !cpu->budget)
+++		return;
+++	if (!now || recut)
+++		now = wasm_cpu_clock_get_monotonic();
+++	kw_slice_rate(cpu, now);
+++	if ((long long)now >= expiry)
+++		cpu->budget = min(cpu->budget, KW_SLICE_MIN);
+++	/* Not cut for a timer this far away, which also bounds the product. */
+++	else if ((u64)expiry - now < 20 * NSEC_PER_MSEC)
+++		cpu->budget = min(cpu->budget, max((((u64)expiry - now) * slice->rate) >> 10,
+++						   KW_SLICE_MIN));
+++	slice->start_ns = now;
+++	slice->start_budget = cpu->budget;
+++	slice->measuring = true;
+++}
+++
+ +int show_unhandled_signals = 1;
+ +
+ +asmlinkage long sys_ni_syscall(void);
+@@ -9753,10 +9873,13 @@
+ +	irqentry_exit_to_user_mode(regs);
+ +}
+ +
+-+static void do_user_interrupt(struct pt_regs *regs)
+++static u64 do_user_interrupt(struct pt_regs *regs)
+ +{
+ +	u64 now = wasm_cpu_clock_get_monotonic();
+ +	bool yield = now - last_yield_ns >= KW_YIELD_NS;
+++	bool took;
+++
+++	kw_slice_rate(wasm_kw_cpu, now);
+ +
+ +	/*
+ +	 * SMP: every CPU yields to its own host. CPU 0's serves the devices;
+@@ -9769,19 +9892,22 @@
+ +	 */
+ +	if (yield && !IS_ENABLED(CONFIG_SMP)) {
+ +		kw_yield_to_host();
+++		__this_cpu_or(kw_slice_recut, KW_RECUT_GAP);
+ +		last_yield_ns = wasm_cpu_clock_get_monotonic();
+ +	}
+ +
+ +	irqentry_enter_from_user_mode(regs);
+-+	wasm_poll_irqs(regs);
+++	took = wasm_poll_irqs(regs);
+ +	/* A time sample of user code, which needs task context (prof.c). */
+ +	kw_prof_user_tick();
+ +	irqentry_exit_to_user_mode(regs);
+ +
+ +	if (yield && IS_ENABLED(CONFIG_SMP)) {
+ +		kw_yield_to_host();
+++		__this_cpu_or(kw_slice_recut, KW_RECUT_GAP);
+ +		last_yield_ns = wasm_cpu_clock_get_monotonic();
+ +	}
+++	return took ? 0 : now;
+ +}
+ +
+ +void __noreturn user_mode_loop(struct pt_regs *regs)
+@@ -9802,6 +9928,9 @@
+ +		if (kw_park_users_pending())
+ +			kw_park_user();
+ +
+++		if (unlikely(__this_cpu_read(kw_slice_recut)))
+++			kw_slice_cut(cpu, 0);
+++
+ +		/*
+ +		 * Each entry to user mode is an exception return, and on arm64
+ +		 * ERET clears the local exclusive monitor (qemu-user does the
+@@ -9888,10 +10017,21 @@
+ +			do_user_trap(regs, SIGBUS, BUS_ADRALN, cpu->ev.addr);
+ +			break;
+ +		case KW_EV_BUDGET:
+-+		case KW_EV_INTERRUPT:
+-+			do_user_interrupt(regs);
+++		case KW_EV_INTERRUPT: {
+++			unsigned long switches = current->nvcsw + current->nivcsw;
+++			u64 now = do_user_interrupt(regs);
+++
+++			/* Another task's slice may have run meanwhile: not measured across the refill. */
+++			this_cpu_ptr(&kw_slice)->measuring = false;
+ +			cpu->budget = KW_SLICE;
+++			/*
+++			 * Its clock reading, unless it took an interrupt or this
+++			 * task was switched out meanwhile (kw_slice_cut() also
+++			 * reads anew after a recut was asked for).
+++			 */
+++			kw_slice_cut(cpu, current->nvcsw + current->nivcsw == switches ? now : 0);
+ +			break;
+++		}
+ +		default:
+ +			do_user_trap(regs, SIGILL, ILL_ILLTRP, regs->user.pc);
+ +			break;
+@@ -10013,7 +10153,7 @@
+ new file mode 100644
+ --- /dev/null
+ +++ b/arch/wasm/kernel/wait.c
+-@@ -0,0 +1,268 @@
++@@ -0,0 +1,271 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * SMP: how a CPU waits for another. A guest CPU is a host thread that the
+@@ -10056,6 +10196,7 @@
+ +#include <linux/smp.h>
+ +#include <linux/spinlock.h>
+ +#include <asm/irq.h>
+++#include <asm/time.h>
+ +#include <asm/wasm.h>
+ +
+ +bool kw_spin_unfair __read_mostly = true;
+@@ -10153,6 +10294,8 @@
+ +		return;
+ +	__builtin_wasm_memory_atomic_wait32((int *)word, (int)cur,
+ +			(u64)READ_ONCE(kw_spin_sleep_us) * NSEC_PER_USEC);
+++	/* Time passed outside the user slice (traps.c). */
+++	__this_cpu_or(kw_slice_recut, KW_RECUT_GAP);
+ +}
+ +
+ +/*

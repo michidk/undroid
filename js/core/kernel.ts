@@ -301,6 +301,18 @@ export function bundledBoot(module: WebAssembly.Module): { initrd?: Uint8Array; 
 	};
 }
 
+function cmdlineMaxCpus(cmdline: string): number {
+	let max = Infinity, possible = Infinity;
+	for (const arg of cmdline.split(/\s+/)) {
+		if (arg === "--") break;
+		if (arg === "nosmp") max = 1;
+		const m = /^(maxcpus|nr_cpus)=(\d+)$/.exec(arg);
+		if (m?.[1] === "maxcpus") max = Math.max(1, Number(m[2]));
+		else if (m && Number(m[2]) > 0) possible = Number(m[2]);
+	}
+	return Math.min(max, possible);
+}
+
 type Resolver = (task: bigint) => void;
 
 /**
@@ -397,6 +409,9 @@ export class Kernel {
 	cpus = 1;
 	/** The other CPUs' threads, once started. */
 	secondaries: CpuEndpoint[] = [];
+	/** Workers instantiated ahead of the kernel asking for their CPU. */
+	standby = new Map<number, { ep: CpuEndpoint; jitMirror: Float64Array; go: Int32Array }>();
+	abandoned = new WeakSet<CpuEndpoint>();
 	/** Their JIT hosts' counters (CpuInit.jitMirror), in the order they started. */
 	jitMirrors: Float64Array[] = [];
 	/** With more than one CPU: the console ring every CPU writes (console-ring.ts). */
@@ -473,6 +488,8 @@ export class Kernel {
 			this.vsock.close();
 			this.shm.close();
 			for (const c of this.secondaries) c.terminate();
+			for (const c of this.standby.values()) c.ep.terminate();
+			this.standby.clear();
 		});
 		this.exports = undefined;
 		this.irqAddr = undefined;
@@ -562,16 +579,61 @@ export class Kernel {
 		if (this.clockEpoch) this.clockEpoch[0] = performance.timeOrigin - this.wasi.monoOffset;
 	}
 
-	/** wasm_cpu_start(cpu, idle): start a secondary CPU's thread. */
+	/**
+	 * Pre-start every secondary CPU's thread (1..cpus-1) in standby right
+	 * before the kernel enters _start/kw_resume so thread startup and module
+	 * instantiation overlap CPU 0's early boot (or snapshot resume). Each
+	 * waits on its CpuInit.go until startCpu() hands it its idle task. Not
+	 * those `cmdline` keeps offline (undefined at a restore: the kernel
+	 * does not read one).
+	 */
+	prestartCpus(cmdline: string | undefined): void {
+		if (!this.opts.spawnCpu || this.cpus <= 1 || this.result) return;
+		const cpus = Math.min(this.cpus, cmdline === undefined ? Infinity : cmdlineMaxCpus(cmdline));
+		for (let c = 1; c < cpus; c++) {
+			if (this.standby.has(c)) continue;
+			const go = new Int32Array(new SharedArrayBuffer(16));
+			const started = this.spawnCpuThread(c, 0n, go, false);
+			if (started) this.standby.set(c, { ...started, go });
+		}
+	}
+
+	/**
+	 * wasm_cpu_start(cpu, idle): wake the waiting standby thread of `cpu`
+	 * (started in boot() by prestartCpus()), or start one afresh if it failed
+	 * or could not start then.
+	 */
 	startCpu(cpu: number, idle: bigint): number {
-		const spawn = this.opts.spawnCpu;
-		if (!spawn || cpu < 1 || cpu >= this.cpus || this.result) return -ENOSYS;
+		if (!this.opts.spawnCpu || cpu < 1 || cpu >= this.cpus || this.result) return -ENOSYS;
+		let waiting = this.standby.get(cpu);
+		if (waiting) {
+			this.standby.delete(cpu);
+			new BigInt64Array(waiting.go.buffer)[1] = idle;
+			// 2: the thread failed while it waited (cpu.ts), its message maybe still on its way.
+			if (Atomics.compareExchange(waiting.go, 0, 0, 1) === 0) Atomics.notify(waiting.go, 0);
+			else {
+				this.abandoned.add(waiting.ep);
+				waiting.ep.terminate();
+				this.log(`[host] the waiting thread of CPU ${cpu} failed; starting it afresh`);
+				waiting = undefined;
+			}
+		}
+		const started = waiting ?? this.spawnCpuThread(cpu, idle, undefined, true);
+		if (!started) return -ENOSYS;
+		this.secondaries.push(started.ep);
+		this.jitMirrors.push(started.jitMirror);
+		return 0;
+	}
+
+	/** Start CPU `cpu`'s thread (Platform.spawnCpu); undefined, logged, if the platform cannot. */
+	spawnCpuThread(cpu: number, idle: bigint, go: Int32Array | undefined, log: boolean): { ep: CpuEndpoint; jitMirror: Float64Array } | undefined {
+		const spawn = this.opts.spawnCpu!;
 		const flag = this.exports?.__wasm_init_memory_flag;
 		const jitMirror = new Float64Array(new SharedArrayBuffer(JIT_MIRROR_WORDS * 8));
 		let ep: CpuEndpoint;
 		try {
 			ep = spawn({
-				cpu, idle, module: this.opts.module, memory: this.memory, cpus: this.cpus,
+				cpu, idle, go, module: this.opts.module, memory: this.memory, cpus: this.cpus,
 				initFlag: flag instanceof WebAssembly.Global ? Number(flag.value) : 0,
 				irqWord0: this.irqAddr ?? 0,
 				epochMs: performance.timeOrigin - this.wasi.monoOffset, clock: this.sharedClock(),
@@ -581,16 +643,28 @@ export class Kernel {
 				console: this.conRing!.buffer, consoleFull: this.conReader ? "post" : "wait",
 			});
 		} catch (e) {
-			this.log(`[host] cannot start CPU ${cpu}: ${(e as Error)?.message ?? e}`);
-			return -ENOSYS;
+			if (log) this.log(`[host] cannot start CPU ${cpu}: ${(e as Error)?.message ?? e}`);
+			return undefined;
 		}
-		this.secondaries.push(ep);
-		this.jitMirrors.push(jitMirror);
+		// A thread still waiting for its turn (the kernel may never ask for its
+		// CPU: maxcpus=) is dropped when it fails, and its CPU starts afresh at its turn.
+		const dropped = (msg: string) => {
+			if (this.abandoned.has(ep)) return true;
+			if (this.standby.get(cpu)?.ep !== ep) return false;
+			this.standby.delete(cpu);
+			this.abandoned.add(ep);
+			ep.terminate();
+			this.log(`[host] dropped the waiting thread of ${msg}`);
+			return true;
+		};
 		ep.listen({
-			message: (m) => this.onCpuMessage(m),
-			error: (e) => this.fatal(`CPU ${cpu}: ${errorText(e)}`),
+			message: (m) => { if (m.t !== "fatal" || !dropped(m.msg)) this.onCpuMessage(m); },
+			error: (e) => {
+				const msg = `CPU ${cpu}: ${errorText(e)}`;
+				if (!dropped(msg)) this.fatal(msg);
+			},
 		});
-		return 0;
+		return { ep, jitMirror };
 	}
 
 	/**
@@ -1289,6 +1363,7 @@ export class Kernel {
 		const start = WebAssembly.promising(ex[entry] as () => unknown);
 		this.bootTime = performance.now();
 		this.onStage("start");
+		this.prestartCpus(restore ? undefined : cmdline);
 		start().then(() => this.fatal(`${entry} returned`), (e) => this.onTrap(e));
 		if (restore?.input.length) this.sendInput(restore.input.slice());
 		return this.exited;

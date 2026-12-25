@@ -30,20 +30,21 @@ export function parseLaunchSettings(value: unknown) {
 	const cpus = value.cpus === '8' ? '8' : value.cpus === '4' ? '4' : value.cpus === '2' ? '2' : '1';
 	const display = androidDisplayOptions.find(option => option.id === value.display);
 	if (!display) throw new Error('Invalid saved display setting');
-	return { cpus, display: display.id, graphics: value.graphics, compile: value.compile };
+	if ('memory' in value && value.memory !== 'normal' && value.memory !== 'low') throw new Error('Invalid memory mode');
+	return { cpus, display: display.id, graphics: value.graphics, compile: value.compile, ...('memory' in value && value.memory === 'low' ? { memory: 'low' as const } : {}) };
 }
 
 export function hasLaunchConfiguration(search: URLSearchParams): boolean {
-	return ['cpus', 'display', 'graphics', 'compile', 'net', 'wisp', 'apk', 'config'].some(key => search.has(key));
+	return ['cpus', 'display', 'graphics', 'compile', 'net', 'wisp', 'apk', 'config', 'memory'].some(key => search.has(key));
 }
 
 /** Shared configurations use product defaults for omitted fields. Bare visits
  * restore saved preferences. Explicit invalid values still reach validation. */
 export function readLaunchSettings(search: URLSearchParams, saved: string | null) {
-	let settings = launchDefaults;
+	let settings: typeof launchDefaults & { memory?: string } = launchDefaults;
 	try { if (saved && !hasLaunchConfiguration(search)) settings = parseLaunchSettings(JSON.parse(saved)); } catch { /* Corrupt preferences cannot prevent setup. */ }
 	return { cpus: search.get('cpus') ?? settings.cpus, display: search.get('display') ?? settings.display,
-		graphics: search.get('graphics') ?? settings.graphics, compile: search.get('compile') ?? settings.compile };
+		graphics: search.get('graphics') ?? settings.graphics, compile: search.get('compile') ?? settings.compile, ...(search.has('memory') ? { memory: search.get('memory')! } : settings.memory ? { memory: settings.memory } : {}) };
 }
 export function browserLaunchSettings() {
 	let saved: string | null = null;

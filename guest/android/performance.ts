@@ -13,28 +13,32 @@ export function androidPerformance(search: URLSearchParams) {
 	const cpu = search.get('cpus') ?? '1';
 	const display = search.get('display') ?? 'standard';
 	const compile = search.get('compile') ?? 'off';
+	const memory = search.get('memory') ?? 'normal';
+	if (memory !== 'normal' && memory !== 'low') throw new Error('Use normal or low Android memory behavior');
 	const cpus = androidCpuCounts.find(count => String(count) === cpu);
 	const output = androidDisplayOptions.find(option => option.id === display);
 	if (cpus === undefined) throw new Error('Android supports 1, 2, 4 or 8 CPUs');
 	if (!output) throw new Error('Use small, standard, 1080p or 1440p display');
 	if (compile !== 'off' && compile !== 'speed') throw new Error('Use off or speed app compilation');
-	return { cpus, display: output.id, compile, width: output.width, height: output.height, density: output.density };
+	return { cpus, display: output.id, compile, width: output.width, height: output.height, density: output.density, ...(memory === 'low' ? { memory: 'low' as const } : {}) };
 }
 export type AndroidPerformance = ReturnType<typeof androidPerformance>;
 
 export function packagedPerformanceMatches(config: AndroidPerformance, cpus: number, network: boolean, requestedNetwork: boolean): boolean {
 	// Uncompiled startup is a valid base for app preparation. CPU count and
 	// physical output must already match; Android cannot resize them on resume.
-	return config.cpus === cpus && config.display === 'standard' && network === requestedNetwork;
+	// Packaged memory policy is already installed in the mounted system overlay.
+	return config.cpus === cpus && config.display === 'standard' && config.memory !== 'low' && network === requestedNetwork;
 }
 
 export function performanceKey(config: AndroidPerformance): string {
-	return `${config.cpus}:${config.display}:${config.compile}:android-performance-v2`;
+	return `${config.cpus}:${config.display}:${config.compile}:android-performance-v2${config.memory === 'low' ? ':low-memory' : ''}`;
 }
 
 export function performanceRuntime(runtime: string, config: AndroidPerformance): string {
 	if (!runtime.includes('UNDROID_DENSITY=160')) throw new Error('Android runtime has no expected display density');
-	return runtime.replace('UNDROID_DENSITY=160', `UNDROID_DENSITY=${config.density}`);
+	if (!runtime.includes('UNDROID_LOW_RAM=0')) throw new Error('Android runtime has no expected memory switch');
+	return runtime.replace('UNDROID_DENSITY=160', `UNDROID_DENSITY=${config.density}`).replace('UNDROID_LOW_RAM=0', `UNDROID_LOW_RAM=${config.memory === 'low' ? '1' : '0'}`);
 }
 
 /** Compile only built-in interactive apps, then verify ART actually used the requested filter. */

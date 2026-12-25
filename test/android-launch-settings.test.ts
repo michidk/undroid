@@ -33,3 +33,13 @@ test('native rendering rejects saved software mode but preserves explicit unsupp
 	assert.throws(() => parseLaunchSettings({ cpus: '2', display: 'standard', graphics: 'software', compile: 'off' }));
 	assert.equal(readLaunchSettings(new URLSearchParams('graphics=software'), null).graphics, 'software');
 });
+
+
+test('low-memory choice persists while default links override saved low-memory preferences', () => {
+    const settings = { cpus: '2', display: 'standard', graphics: 'webgl', compile: 'off', memory: 'low' };
+    assert.deepEqual(parseLaunchSettings(settings), settings);
+    assert.deepEqual(readLaunchSettings(new URLSearchParams(), JSON.stringify(settings)), settings);
+    assert.equal(readLaunchSettings(new URLSearchParams('memory=normal'), JSON.stringify(settings)).memory, 'normal');
+    assert.equal(readLaunchSettings(new URLSearchParams('config=default'), JSON.stringify(settings)).memory, undefined);
+    assert.throws(() => parseLaunchSettings({ ...settings, memory: 'invalid' }));
+});

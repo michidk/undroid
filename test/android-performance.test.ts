@@ -13,7 +13,7 @@ test('performance configurations isolate startups and set density before init', 
 	] as const) for (const compile of ['off', 'speed']) {
 		const config = androidPerformance(new URLSearchParams({ cpus: String(cpus), display, compile }));
 		assert.deepEqual(config, { cpus, display, compile, width, height, density });
-		assert.match(performanceRuntime('UNDROID_DENSITY=160\n', config), new RegExp(`UNDROID_DENSITY=${density}`));
+		assert.match(performanceRuntime('UNDROID_LOW_RAM=0\nUNDROID_DENSITY=160\n', config), new RegExp(`UNDROID_DENSITY=${density}`));
 		keys.add(performanceKey(config));
 	}
 	assert.equal(keys.size, 32, 'different CPU, display or compilation state must never share a checkpoint');
@@ -92,4 +92,18 @@ test('Full HD and QHD reach virtio-gpu at native resolution without EDID downsca
 		assert.equal(edid[56]! | ((edid[58]! >> 4) << 8), width);
 		assert.equal(edid[59]! | ((edid[61]! >> 4) << 8), height);
 	}
+});
+
+
+test('low-memory policy is opt-in, applied before init, and isolated in checkpoint keys', () => {
+    const normal = androidPerformance(new URLSearchParams());
+    const low = androidPerformance(new URLSearchParams('memory=low'));
+    assert.equal(low.memory, 'low');
+    assert.equal(normal.memory, undefined);
+    assert.notEqual(performanceKey(low), performanceKey(normal));
+    assert.throws(() => androidPerformance(new URLSearchParams('memory=invalid')));
+    const runtime = 'UNDROID_LOW_RAM=0\nUNDROID_DENSITY=160\n';
+    assert.match(performanceRuntime(runtime, low), /UNDROID_LOW_RAM=1/);
+    assert.match(performanceRuntime(runtime, normal), /UNDROID_LOW_RAM=0/);
+    assert.equal(packagedPerformanceMatches(low, 1, true, true), false, 'packaged pre-init overlay already contains the standard memory policy');
 });

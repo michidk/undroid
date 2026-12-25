@@ -226,3 +226,8 @@ from [Tian's Android runner](https://github.com/tian000/unkernel/tree/feat/brows
 
 See [THIRD-PARTY.md](THIRD-PARTY.md), [LICENSE](LICENSE) and
 [LICENSE-MIT](LICENSE-MIT) for component licenses and attribution.
+
+Recent runtime backports and their verification boundaries are documented in
+[the upstream update notes](docs/upstream-runtime-update.md). Low-memory behavior
+can be selected in Advanced settings or shared with `?memory=low`; it may cause
+background apps to reload more often.

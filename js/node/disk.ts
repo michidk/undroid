@@ -154,6 +154,18 @@ export class FileBase implements DiskBase {
 		return buf;
 	}
 
+	readInto(off: number, views: Uint8Array[]): void {
+		for (const view of views) {
+			let done = 0;
+			while (done < view.length) {
+				const n = fs.readSync(this.fd, view, done, view.length - done, off + done);
+				if (!n) { view.fill(0, done); break; }
+				done += n;
+			}
+			off += view.length;
+		}
+	}
+
 	close(): void {
 		fs.closeSync(this.fd);
 	}

@@ -9,6 +9,21 @@ mount -t erofs -o ro /dev/wda /android-lower
 mount -t tmpfs -o size=256m tmpfs /android-rw
 mkdir -p /android-rw/upper /android-rw/work
 mount -t overlay overlay -o lowerdir=/android-lower,upperdir=/android-rw/upper,workdir=/android-rw/work /android
+# Wasmdroid c649b717: optional Android 17 low-RAM policy, installed before init.
+UNDROID_LOW_RAM=0
+if [ "$UNDROID_LOW_RAM" = 1 ]; then
+    cat > /android/system/etc/init/zz-undroid-memory.rc <<'ANDROID_LOW_RAM'
+on early-init
+    setprop ro.config.low_ram true
+    setprop ro.lmk.critical_upgrade true
+    setprop ro.lmk.upgrade_pressure 40
+    setprop ro.lmk.downgrade_pressure 60
+    setprop ro.lmk.kill_heaviest_task false
+
+on property:sys.boot_completed=1
+    exec -- /system/bin/device_config put activity_manager_native_boot use_compaction false
+ANDROID_LOW_RAM
+fi
 UNDROID_DENSITY=160
 printf '\nro.sf.lcd_density=%s\n' "$UNDROID_DENSITY" >> /android/vendor/build.prop
 for path in /android/usr/local/sbin/kw-init /android/system/bin/init; do
