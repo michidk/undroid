@@ -136,12 +136,27 @@ function parseMac(s: string): Uint8Array {
 function sum16(u8: Uint8Array, off: number, len: number, s = 0): number {
 	const end = off + len;
 	let i = off;
-	for (; i + 1 < end; i += 2) s += (u8[i]! << 8) | u8[i + 1]!;
-	if (i < end) s += u8[i]! << 8;
-	return s;
+	let hi = 0;
+	let lo = 0;
+	const end8 = end - 7;
+	for (; i < end8; i += 8) {
+		hi += u8[i]! + u8[i + 2]! + u8[i + 4]! + u8[i + 6]!;
+		lo += u8[i + 1]! + u8[i + 3]! + u8[i + 5]! + u8[i + 7]!;
+	}
+	for (; i + 1 < end; i += 2) {
+		hi += u8[i]!;
+		lo += u8[i + 1]!;
+	}
+	if (i < end) hi += u8[i]!;
+	return s + hi * 256 + lo;
 }
 function fold(s: number): number {
-	while (s > 0xffff) s = (s & 0xffff) + Math.floor(s / 65536);
+	if (s > 0xffffffff) {
+		while (s > 0xffff) s = (s & 0xffff) + Math.floor(s / 65536);
+		return ~s & 0xffff;
+	}
+	s = (s & 0xffff) + (s >>> 16);
+	s = (s & 0xffff) + (s >>> 16);
 	return ~s & 0xffff;
 }
 

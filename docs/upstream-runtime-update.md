@@ -13,6 +13,20 @@ They do not import the upstream Linux desktop, WASI applications or website.
 | Unkernel `606934d7` (#363) | Backport timer-aware instruction budgets to the actual checksum-pinned Android kernel source. Preserve Android IRQ-work and other Android-specific patches. |
 | Wasmdroid `c649b717` | Optional low-memory policy, installed before Android init. Normal behavior remains the default. `memory=low` survives copied links and saved settings, and has its own checkpoint identity. |
 
+## December 27 runtime update
+
+| Source | Integrated change |
+| --- | --- |
+| Unkernel `c9b4a841` (#473) | Cache kernel memory views, keep receive and input queues O(1), and unroll the scalar Internet checksum. The SIMD checksum path is not imported. |
+| Unkernel `fbfe227b` (#475) | Parse command-channel frames with O(1) queues and inline header reads. |
+| Unkernel `56e03f9d` (#439) | Stop rounding the monotonic clock of secondary CPUs to 244 ns. |
+| Unkernel `982f296b` (#430) | Keep the machine running when a reader of `vm.output` leaves. |
+
+Reviewed and left out: #469 (SMP barriers) and #433 (deadline-server fix)
+patch files that the pinned Android kernel source does not have, and #372
+changes the renderer, which this project downloads as a checksum-pinned
+binary instead of building. They belong with the engine and kernel migration.
+
 ## Kernel backport integrity
 
 `guest/android/virtio/update-kernel.py` applies the reviewed patch to the pinned

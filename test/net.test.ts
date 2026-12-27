@@ -15,6 +15,8 @@ import { fetchRoutes } from "../js/core/net-fetch.ts";
 import { directBackend } from "../js/node/net.ts";
 import { acceptWebSocket } from "./ws-server.ts";
 import { GUEST, GUEST_MAC, collect, csum, echoTest, eth, ipv4, mkStack, tcp, udp, until, withWisp } from "./net-helpers.ts";
+import { Kernel } from "../js/core/kernel.ts";
+import { WasiHost } from "../js/core/wasi.ts";
 
 test("ARP for the gateway, none for the guest's own address", () => {
 	const { stack, out } = mkStack({});
@@ -493,4 +495,37 @@ test("Wisp handshake headers: none by default, `headers` sent as given", async (
 		srv.closeAllConnections();
 		srv.close();
 	}
+});
+
+test("the kernel's receive and console input queues keep their order across compaction", () => {
+	const k = new Kernel({ module: new WebAssembly.Module(new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0])), write: () => {}, log: () => {} });
+	k.memory = new WebAssembly.Memory({ initial: 1 });
+	k.wasi = new WasiHost(k, { args: [], files: {} });
+	const drv = k.imports().unkernel as unknown as { wasm_driver_net_rx_len(): bigint; wasm_driver_net_recv(buf: bigint, max: bigint): bigint };
+	const frame = (i: number) => new Uint8Array([i & 255, i >> 8, 7]);
+	let sent = 0, got = 0, typed = 0, read = 0;
+	const recv = () => {
+		assert.equal(drv.wasm_driver_net_rx_len(), 3n);
+		assert.equal(drv.wasm_driver_net_recv(256n, 2n), 3n);
+		assert.deepEqual([...k.u8().subarray(256, 259)], [got & 255, got >> 8, 0], "frame order, cut to max");
+		got++;
+	};
+	const readInput = (n: number) => {
+		assert.equal(k.wasi!.stdinQueued(), typed - read);
+		const r = k.wasi!.readStdin(512, n);
+		for (let i = 0; i < r; i++) assert.equal(k.u8()[512 + i], (read + i) & 255, "input order");
+		read += r;
+	};
+	for (let round = 0; round < 5; round++) {
+		for (let i = 0; i < 150; i++) k.receiveFrame(frame(sent++));
+		for (let i = 0; i < 100; i++) recv();
+		for (let i = 0; i < 150; i++) k.sendInput(new Uint8Array([typed++ & 255, typed++ & 255, typed++ & 255]));
+		for (let i = 0; i < 80; i++) readInput(4); // ends inside a chunk
+	}
+	while (got < sent) recv();
+	while (read < typed) readInput(100);
+	assert.equal(drv.wasm_driver_net_rx_len(), 0n);
+	assert.equal(drv.wasm_driver_net_recv(256n, 2n), 0n);
+	assert.equal(k.wasi.stdinQueued(), 0);
+	assert.equal(k.wasi.readStdin(512, 4), 0);
 });

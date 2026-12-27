@@ -72,6 +72,7 @@ const EBUSY = 16;
 const ENOSYS = 38;
 
 const textDecoder = new TextDecoder();
+const textEncoder = new TextEncoder();
 
 /** A snapshot() waiting for the kernel's consistent point. */
 interface SnapshotWaiter {
@@ -339,6 +340,7 @@ export class Kernel {
 	log: (msg: string) => void;
 	/** Pending console input chunks. */
 	input: Uint8Array[];
+	inputHead = 0;
 	inputOffset: number;
 	/** rows << 16 | cols, 0 = unknown (setConsoleSize). */
 	consoleSize: number;
@@ -358,6 +360,11 @@ export class Kernel {
 	/** kwemu's JIT host (kw_host_jit_* imports); counters in jit.stats. */
 	jit: JitHost;
 	netRx: Uint8Array[];
+	#netRxHead = 0;
+	#memBuf: ArrayBufferLike | null = null;
+	#u8Cache!: Uint8Array;
+	#dvCache!: DataView;
+	#i32Cache!: Int32Array;
 	/** kwfb's host side: where the guest's pixels are, if anywhere. */
 	display: DisplayHost;
 	/** kwinput's host side (evdev keyboard and mouse): the event queue and whether a program reads it. */
@@ -397,10 +404,10 @@ export class Kernel {
 	heldDurable: Promise<boolean> | null = null;
 	/**
 	 * The guest's monotonic clock for the other CPUs' threads: [0] is
-	 * CpuInit.epochMs (performance.timeOrigin - WasiHost.monoOffset), on a
-	 * SharedArrayBuffer, so advanceClock() reaches them. Made with the first CPU thread.
+	 * WasiHost.monoOffset (CpuInit.clock), on a SharedArrayBuffer, so
+	 * advanceClock() reaches them. Made with the first CPU thread.
 	 */
-	clockEpoch: Float64Array | null = null;
+	clockOffset: Float64Array | null = null;
 	/** The host's wall clock as holdForCommit() reads it (ms; a test may stand in a clock of its own). */
 	wallClock: () => number = () => Date.now();
 	/** Called with each snapshot at its consistent point, before commit or resolve: adds the host's own state (KernelInstance: `ttys`). */
@@ -514,7 +521,7 @@ export class Kernel {
 	 */
 	setIrqBits(bits: number): void {
 		if (this.irqAddr === undefined) return;
-		if (this.sharedMemory) Atomics.or(new Int32Array(this.memory.buffer), this.irqAddr >> 2, bits);
+		if (this.sharedMemory) Atomics.or(this.i32(), this.irqAddr >> 2, bits);
 		else {
 			const dv = this.dv();
 			dv.setUint32(this.irqAddr, dv.getUint32(this.irqAddr, true) | bits, true);
@@ -524,7 +531,7 @@ export class Kernel {
 	/** Clear `bits` in wasm_host_irqs, as setIrqBits() sets them. */
 	clearIrqBits(bits: number): void {
 		if (this.irqAddr === undefined) return;
-		if (this.sharedMemory) Atomics.and(new Int32Array(this.memory.buffer), this.irqAddr >> 2, ~bits);
+		if (this.sharedMemory) Atomics.and(this.i32(), this.irqAddr >> 2, ~bits);
 		else {
 			const dv = this.dv();
 			dv.setUint32(this.irqAddr, dv.getUint32(this.irqAddr, true) & ~bits, true);
@@ -538,7 +545,7 @@ export class Kernel {
 	 */
 	watchIrqWord(done: () => void, timeoutMs: number): void {
 		if (!this.secondaries.length || this.irqAddr === undefined) return;
-		const r = Atomics.waitAsync(new Int32Array(this.memory.buffer), this.irqAddr >> 2, 0, timeoutMs);
+		const r = Atomics.waitAsync(this.i32(), this.irqAddr >> 2, 0, timeoutMs);
 		if (r.async) void r.value.then(done);
 		else if (r.value === "not-equal") queueMicrotask(done);
 	}
@@ -558,13 +565,13 @@ export class Kernel {
 		return [this.jit.kwemuStats(), ...this.jitMirrors.map((m) => this.jit.kwemuStats(jitBufFromMirror(m)))];
 	}
 
-	/** clockEpoch, made on first use (a CPU thread). */
+	/** clockOffset, made on first use (a CPU thread). */
 	sharedClock(): Float64Array {
-		if (!this.clockEpoch) {
-			this.clockEpoch = new Float64Array(new SharedArrayBuffer(8));
-			this.clockEpoch[0] = performance.timeOrigin - this.wasi.monoOffset;
+		if (!this.clockOffset) {
+			this.clockOffset = new Float64Array(new SharedArrayBuffer(8));
+			this.clockOffset[0] = this.wasi.monoOffset;
 		}
-		return this.clockEpoch;
+		return this.clockOffset;
 	}
 
 	/**
@@ -576,7 +583,7 @@ export class Kernel {
 	advanceClock(ms: number): void {
 		if (!(ms > 0)) return;
 		this.wasi.monoOffset += ms;
-		if (this.clockEpoch) this.clockEpoch[0] = performance.timeOrigin - this.wasi.monoOffset;
+		if (this.clockOffset) this.clockOffset[0] = this.wasi.monoOffset;
 	}
 
 	/**
@@ -636,7 +643,7 @@ export class Kernel {
 				cpu, idle, go, module: this.opts.module, memory: this.memory, cpus: this.cpus,
 				initFlag: flag instanceof WebAssembly.Global ? Number(flag.value) : 0,
 				irqWord0: this.irqAddr ?? 0,
-				epochMs: performance.timeOrigin - this.wasi.monoOffset, clock: this.sharedClock(),
+				timeOrigin: performance.timeOrigin, clock: this.sharedClock(),
 				// A restored kernel starts its CPUs only to resume them (__kw_resume).
 				resume: !!this.opts.restore,
 				jit: this.jit.stats.enabled, memory64: this.memory64, jitMirror,
@@ -787,22 +794,50 @@ export class Kernel {
 				k.opts.net?.send(k.u8().slice(p, p + Number(len)));
 				return len;
 			},
-			wasm_driver_net_rx_len: (): bigint => BigInt(k.netRx.length ? k.netRx[0]!.length : 0),
+			wasm_driver_net_rx_len: (): bigint => BigInt(k.#netRxHead < k.netRx.length ? k.netRx[k.#netRxHead]!.length : 0),
 			wasm_driver_net_recv(buf: bigint, max: bigint): bigint {
-				const f = k.netRx.shift();
-				if (!f) return 0n;
-				if (buf) k.u8().set(f.subarray(0, Number(max)), Number(buf));
+				if (k.#netRxHead >= k.netRx.length) return 0n;
+				const f = k.netRx[k.#netRxHead]!;
+				k.netRx[k.#netRxHead++] = undefined!;
+				if (k.#netRxHead >= k.netRx.length) {
+					k.netRx.length = 0;
+					k.#netRxHead = 0;
+				} else if (k.#netRxHead >= 64 && k.#netRxHead * 2 >= k.netRx.length) {
+					k.netRx.splice(0, k.#netRxHead);
+					k.#netRxHead = 0;
+				}
+				if (buf) {
+					const m = Number(max);
+					k.u8().set(m < f.length ? f.subarray(0, m) : f, Number(buf));
+				}
 				return BigInt(f.length);
 			},
 		};
 	}
 
+	#views(): void {
+		const buf = this.memory.buffer;
+		if (buf !== this.#memBuf) {
+			this.#memBuf = buf;
+			this.#u8Cache = new Uint8Array(buf);
+			this.#dvCache = new DataView(buf);
+			this.#i32Cache = new Int32Array(buf);
+		}
+	}
+
 	u8(): Uint8Array {
-		return new Uint8Array(this.memory.buffer);
+		this.#views();
+		return this.#u8Cache;
 	}
 
 	dv(): DataView {
-		return new DataView(this.memory.buffer);
+		this.#views();
+		return this.#dvCache;
+	}
+
+	i32(): Int32Array {
+		this.#views();
+		return this.#i32Cache;
 	}
 
 	cstr(ptr: number | bigint, max = 4096): string {
@@ -832,7 +867,7 @@ export class Kernel {
 
 	/** Feed console input (bytes or string). */
 	sendInput(data: Uint8Array | string): void {
-		const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
+		const bytes = typeof data === "string" ? textEncoder.encode(data) : data;
 		if (!bytes.length) return;
 		this.input.push(bytes);
 		this.setIrqBits(1 << IRQ_CONSOLE);
@@ -1006,7 +1041,7 @@ export class Kernel {
 			return 0;
 		}
 		const busy = [this.block.inflight || this.block.done.length ? "block requests" : "",
-			this.netRx.length ? "network frames" : "", this.vsock.blocker(),
+			this.#netRxHead < this.netRx.length ? "network frames" : "", this.vsock.blocker(),
 			this.shm.busy ? "shm requests" : "", this.virtio.blocker()].filter(Boolean);
 		if (busy.length) {
 			w.reject(new Error(`snapshot: ${busy.join(", ")} in flight`));
@@ -1021,9 +1056,15 @@ export class Kernel {
 			w.reject(new Error(`snapshot: disk wd${String.fromCharCode(97 + sealed.length)}: ${(e as Error).message}`));
 			return -EBUSY;
 		}
-		const pending = this.input.map((c, i) => (i ? c : c.subarray(this.inputOffset)));
-		const input = new Uint8Array(pending.reduce((n, c) => n + c.length, 0));
-		pending.reduce((off, c) => (input.set(c, off), off + c.length), 0);
+		let inputLen = 0;
+		for (let i = this.inputHead; i < this.input.length; i++) inputLen += this.input[i]!.length - (i === this.inputHead ? this.inputOffset : 0);
+		const input = new Uint8Array(inputLen);
+		let inputAt = 0;
+		for (let i = this.inputHead; i < this.input.length; i++) {
+			const c = i === this.inputHead && this.inputOffset ? this.input[i]!.subarray(this.inputOffset) : this.input[i]!;
+			input.set(c, inputAt);
+			inputAt += c.length;
+		}
 		const snap: KernelSnapshot = {
 			version: 1, fingerprint: this.fingerprint, cpus: this.cpus, memory64: this.memory64,
 			...copySnapshotMemory(this.u8(), freeBits ? this.u8().subarray(Number(freeMap), Number(freeMap) + Math.ceil(Number(freeBits) / 8)) : null, Number(freeBits ?? 0)),
