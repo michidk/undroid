@@ -12,7 +12,6 @@ import { Input } from './components/ui/input';
 import { Label } from './components/ui/label';
 import { NativeSelect, NativeSelectOption } from './components/ui/native-select';
 import { Progress } from './components/ui/progress';
-import { Separator } from './components/ui/separator';
 import { Textarea } from './components/ui/textarea';
 import { Welcome, PerformancePresets, StartupTarget, LaunchAction, LocalWispHelp } from './welcome';
 import { sessionScreen, subscribeSessionScreen } from './session-screen';
@@ -48,28 +47,24 @@ function App() {
 					<div hidden={!setup}><StartupTarget /></div>
 					<Accordion type="multiple" defaultValue={['apps']}>
 						<Section hidden={setup} value="apps" title="Install an app">
-							<p className="hint">Use an ARM64 or universal APK.</p>
-							<Field id="apk-file" label="APK file"><Input id="apk-file" type="file" accept=".apk" className="cursor-pointer text-xs file:mr-2 file:text-xs" /></Field>
-							<form id="apk-form" className="space-y-3"><Field id="apk-url" label="APK URL"><Input id="apk-url" type="url" placeholder="https://example.com/app.apk" autoComplete="off" spellCheck={false} /></Field><div className="flex flex-wrap gap-2"><Button id="install-url" type="submit" size="sm">Install link</Button><Button id="share-apk" type="button" variant="outline" size="sm">Copy app link</Button></div></form>
-							<Separator />
-							<div className="flex flex-wrap gap-2"><Button id="fdroid" type="button" variant="secondary" size="sm">Try F-Droid</Button><Button id="android-apps" type="button" variant="outline" size="sm" disabled>Show apps</Button></div>
+														<form id="apk-form" className="flex gap-2"><Input id="apk-url" type="url" aria-label="APK URL" placeholder="APK URL" autoComplete="off" spellCheck={false} className="h-8 min-w-0 flex-1" /><Button id="install-url" type="submit" size="sm">Install</Button></form>
+							<div className="apk-actions"><label className="apk-upload"><input id="apk-file" type="file" accept=".apk" className="sr-only" />Upload file</label><Button id="share-apk" type="button" variant="outline" size="sm">Copy link</Button><Button id="fdroid" type="button" variant="outline" size="sm">F-Droid</Button><Button id="android-apps" type="button" variant="outline" size="sm" disabled>Apps</Button></div>
 							<p id="apk-message" className="hint" role="status" aria-live="polite">Start Android to install an app. APK links need internet.</p>
 						</Section>
 						<Section value="device" title={setup ? 'Advanced settings' : 'Device settings'}>
 							<div className="flex items-center justify-between text-xs"><span className="text-muted-foreground">System image</span><span>Android 17 · ARM64</span></div>
 							<Field id="cpu-mode" label="CPU cores"><NativeSelect id="cpu-mode" defaultValue="2">{androidCpuCounts.map(count => <NativeSelectOption key={count} value={String(count)}>{count} {count === 1 ? 'core' : 'cores'}</NativeSelectOption>)}</NativeSelect></Field>
 							<Field id="display-mode" label="Display size"><NativeSelect id="display-mode" defaultValue="standard">{androidDisplayOptions.map(option => <NativeSelectOption key={option.id} value={option.id}>{option.label}</NativeSelectOption>)}</NativeSelect></Field>
-							<p className="hint">More cores use more host CPU. Full HD and QHD render more pixels and may reduce responsiveness.</p>
+							<p className="hint">More cores and larger displays use more host CPU.</p>
 							<Field id="graphics-mode" label="Graphics"><NativeSelect id="graphics-mode" defaultValue="webgl"><NativeSelectOption value="webgl">WebGL · default</NativeSelectOption></NativeSelect></Field>
 							<p id="graphics-message" className="hint" role="status">Android displays directly through virtio-gpu and WebGL2. Hardware acceleration depends on your browser.</p>
 
 							<Field id="memory-mode" label="Android memory behavior"><NativeSelect id="memory-mode" defaultValue="normal"><NativeSelectOption value="normal">Standard</NativeSelectOption><NativeSelectOption value="low">Low memory · fewer background apps</NativeSelectOption></NativeSelect></Field>
-							<p className="hint">Low-memory mode reduces background retention. Apps may reload more often.</p>
-							<Field id="compile-mode" label="Prepare built-in apps"><NativeSelect id="compile-mode"><NativeSelectOption value="off">Standard startup</NativeSelectOption><NativeSelectOption value="speed">Compile Settings, Launcher and SystemUI</NativeSelectOption></NativeSelect></Field>
+														<Field id="compile-mode" label="Prepare built-in apps"><NativeSelect id="compile-mode"><NativeSelectOption value="off">Standard startup</NativeSelectOption><NativeSelectOption value="speed">Compile Settings, Launcher and SystemUI</NativeSelectOption></NativeSelect></Field>
 							<p id="performance-message" className="hint">Changing settings initializes Android again. App preparation can take tens of minutes; use at least 2 cores. Later software launches can reuse the saved startup.</p>
 						</Section>
 						<Section value="network" title="Internet connection" badge={<Badge id="network-badge" variant="outline" className="ml-auto">WISP</Badge>}>
-							<p className="hint">Shared public relays can be slow. You can use your own relay, run one locally, or launch offline.</p>
+							<p className="hint">Shared public relays can be slow.</p>
 							<form id="network-form" className="space-y-4"><Field id="network-mode" label="Connection"><NativeSelect id="network-mode"><NativeSelectOption value="wisp">Internet through WISP</NativeSelectOption><NativeSelectOption value="offline">Offline</NativeSelectOption></NativeSelect></Field>
 								<div id="relay-fields" className="space-y-2"><Label htmlFor="relays">WISP relays</Label><Textarea id="relays" rows={3} spellCheck={false} autoComplete="off" autoCapitalize="none" aria-describedby="relay-note" className="font-mono text-xs" /><p id="relay-note" className="hint">One URL per line. Relays carry your Android traffic. Use a relay you trust or host your own.</p></div>
 								<div className="flex flex-wrap gap-2"><Button type="submit" size="sm">Save settings</Button><Button id="share" type="button" variant="outline" size="sm">Copy session link</Button></div><p id="network-message" className="hint" role="status" aria-live="polite" />
@@ -90,14 +85,14 @@ function App() {
 				<p id="error" role="alert" hidden />
 			</section>
 			<aside hidden={setup} className="device-settings-panel" aria-label="Emulated device settings">
-				<div className="session-heading"><h2>Device conditions</h2><p>Change how Android looks and what its apps see.</p></div>
+				<div className="session-heading"><h2>Device conditions</h2></div>
 				<div className="device-settings-section">
 					<h3>Appearance</h3>
 					<Field id="device-theme" label="Android theme"><NativeSelect id="device-theme" defaultValue="browser"><NativeSelectOption value="browser">Follow browser</NativeSelectOption><NativeSelectOption value="light">Light</NativeSelectOption><NativeSelectOption value="dark">Dark</NativeSelectOption></NativeSelect></Field>
 				</div>
 				<div className="device-settings-section">
 					<h3>Date & time</h3>
-					<p className="hint">Uses this browser’s current date, time and time zone. Resynchronizes during the session.</p>
+					<p className="hint">Follows this browser’s clock and time zone.</p>
 					<output id="browser-clock" className="browser-clock" aria-label="Browser date, time and time zone" />
 					<Button id="sync-clock" variant="outline" size="sm" disabled>Sync now</Button>
 				</div>
@@ -106,7 +101,7 @@ function App() {
 					<Field id="battery-level" label="Battery level (%)"><Input id="battery-level" type="number" min="0" max="100" step="1" defaultValue="100" inputMode="numeric" /></Field>
 					<Field id="battery-charging" label="Charging source"><NativeSelect id="battery-charging" defaultValue="none"><NativeSelectOption value="none">Unplugged</NativeSelectOption><NativeSelectOption value="usb">USB</NativeSelectOption><NativeSelectOption value="ac">AC charger</NativeSelectOption><NativeSelectOption value="wireless">Wireless charger</NativeSelectOption></NativeSelect></Field>
 					<Field id="battery-saver" label="Battery saver"><NativeSelect id="battery-saver" defaultValue="off"><NativeSelectOption value="off">Off</NativeSelectOption><NativeSelectOption value="on">On</NativeSelectOption></NativeSelect></Field>
-					<p className="hint">Simulated values, independent of your computer’s battery. Android may disable battery saver while charging. A 0% level may shut Android down.</p>
+					<p className="hint">Simulated values. A 0% level may shut Android down.</p>
 				</div>
 				<p id="device-message" className="hint" role="status" aria-live="polite">Device settings apply when Android starts.</p>
 			</aside>
