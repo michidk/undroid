@@ -95,7 +95,19 @@ export async function installApkUrl(session: ApkSession, source: string, onProgr
 	const url = apkUrl(source);
 	const token = crypto.randomUUID();
 	const base = `/data/user/0/dev.unkernel.home/cache/download-${token}`;
-	const deadline = AbortSignal.any([session.signal, AbortSignal.timeout(300000)]);
+	// Android resumes stalled transfers itself, so limit time without progress
+	// instead of the whole download: slow relays can need many minutes.
+	const stalled = new AbortController();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let lastBytes = -1;
+	const progressed = (bytes: number) => {
+		if (bytes === lastBytes) return;
+		lastBytes = bytes;
+		clearTimeout(timer);
+		timer = setTimeout(() => stalled.abort(new Error('The APK download made no progress for 10 minutes.')), 600000);
+	};
+	progressed(0);
+	const deadline = AbortSignal.any([session.signal, stalled.signal]);
 	const job = { ...session, signal: deadline };
 	await android(job, '/system/bin/am', ['start', '-n', 'dev.unkernel.home/.HomeActivity', '-a', 'dev.unkernel.home.DOWNLOAD_APK', '--es', 'url', url, '--es', 'token', token]);
 	try {
@@ -106,6 +118,7 @@ export async function installApkUrl(session: ApkSession, source: string, onProgr
 			if (status.stdout.trim()) {
 				const current = downloadStatus(status.stdout);
 				if (current.state === 'failed') throw new Error(current.message);
+				progressed(current.bytes);
 				onProgress(`Downloading APK through Android: ${(current.bytes / 1048576).toFixed(1)} MiB`);
 				if (current.state === 'complete') {
 					if (url === FDROID.url && current.sha256 !== FDROID.sha256) throw new Error('The F-Droid download does not match the pinned release checksum.');
@@ -119,6 +132,7 @@ export async function installApkUrl(session: ApkSession, source: string, onProgr
 			await new Promise(resolve => setTimeout(resolve, 1000));
 		}
 	} finally {
+		clearTimeout(timer);
 		await android(session, '/system/bin/rm', ['-f', `${base}.apk`, `${base}.json`, `${base}.json.tmp`]).catch(() => {});
 	}
 }

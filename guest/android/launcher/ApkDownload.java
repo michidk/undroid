@@ -7,11 +7,13 @@ import android.content.pm.PackageInfo;
 import android.os.SystemClock;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import org.json.JSONObject;
@@ -32,43 +34,42 @@ final class ApkDownload {
         new Thread(() -> {
             HttpURLConnection connection = null;
             long bytes = 0;
-            long started = SystemClock.elapsedRealtime();
             try {
-                URL url = new URL(address);
-                for (int redirects = 0; ; redirects++) {
-                    if (!"https".equals(url.getProtocol()) || url.getUserInfo() != null || url.getRef() != null)
-                        throw new Exception("APK URLs and redirects must use HTTPS without credentials or fragments");
-                    connection = (HttpURLConnection) url.openConnection();
-                    connection.setInstanceFollowRedirects(false);
-                    connection.setConnectTimeout(15000);
-                    connection.setReadTimeout(30000);
-                    int code = connection.getResponseCode();
-                    if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
-                        String location = connection.getHeaderField("Location");
-                        if (redirects >= 5 || location == null) throw new Exception("Too many or invalid redirects");
-                        url = new URL(url, location);
-                        connection.disconnect();
-                        continue;
-                    }
-                    if (code != 200) throw new Exception("APK server returned HTTP " + code);
-                    break;
-                }
-                long expected = connection.getContentLengthLong();
-                write(status, "downloading", 0, null, null, null);
+                long expected = -1;
+                int stalls = 0;
                 MessageDigest digest = MessageDigest.getInstance("SHA-256");
                 long reported = SystemClock.elapsedRealtime();
-                try (InputStream input = connection.getInputStream(); FileOutputStream output = new FileOutputStream(apk)) {
-                    byte[] buffer = new byte[32768];
-                    int length;
-                    while ((length = input.read(buffer)) != -1) {
-                        if (SystemClock.elapsedRealtime() - started > 300000) throw new Exception("APK download timed out");
-                        bytes += length;
-                        output.write(buffer, 0, length);
-                        digest.update(buffer, 0, length);
-                        if (SystemClock.elapsedRealtime() - reported > 1000) {
-                            reported = SystemClock.elapsedRealtime();
-                            write(status, "downloading", bytes, null, null, null);
-                            progress.accept("Downloading APK: " + (bytes / 1048576) + " MiB");
+                write(status, "downloading", 0, null, null, null);
+                // Relays can stall mid-transfer. Resume from the last byte instead
+                // of failing the whole download on one read timeout.
+                try (FileOutputStream output = new FileOutputStream(apk)) {
+                    for (;;) {
+                        long before = bytes;
+                        try {
+                            connection = open(new URL(address), bytes);
+                            if (bytes == 0) expected = connection.getContentLengthLong();
+                            try (InputStream input = connection.getInputStream()) {
+                                byte[] buffer = new byte[32768];
+                                int length;
+                                while ((length = input.read(buffer)) != -1) {
+                                    bytes += length;
+                                    output.write(buffer, 0, length);
+                                    digest.update(buffer, 0, length);
+                                    if (SystemClock.elapsedRealtime() - reported > 1000) {
+                                        reported = SystemClock.elapsedRealtime();
+                                        write(status, "downloading", bytes, null, null, null);
+                                        progress.accept("Downloading APK: " + (bytes / 1048576) + " MiB");
+                                    }
+                                }
+                            }
+                            if (expected < 0 || bytes >= expected) break;
+                        } catch (IOException interrupted) {
+                            if (bytes > before) stalls = 0;
+                            if (++stalls > 5) throw new Exception(String.format(Locale.ROOT,
+                                "The connection stalled at %.1f MiB. Try again, use another relay, or upload the APK file.", bytes / 1048576.0));
+                            progress.accept("Connection stalled. Resuming...");
+                        } finally {
+                            if (connection != null) connection.disconnect();
                         }
                     }
                 }
@@ -84,10 +85,42 @@ final class ApkDownload {
                 write(status, "failed", bytes, failure.getMessage(), null, null);
                 progress.accept("APK download failed: " + failure.getMessage());
             } finally {
-                if (connection != null) connection.disconnect();
                 active.set(false);
             }
         }, "apk-download").start();
+    }
+
+    /** Opens the URL at a byte offset, following HTTPS redirects. */
+    private static HttpURLConnection open(URL url, long offset) throws Exception {
+        for (int redirects = 0; ; redirects++) {
+            if (!"https".equals(url.getProtocol()) || url.getUserInfo() != null || url.getRef() != null)
+                throw new Exception("APK URLs and redirects must use HTTPS without credentials or fragments");
+            HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+            connection.setInstanceFollowRedirects(false);
+            connection.setConnectTimeout(15000);
+            connection.setReadTimeout(60000);
+            // Byte offsets must refer to the stored file, not a compressed stream.
+            connection.setRequestProperty("Accept-Encoding", "identity");
+            if (offset > 0) connection.setRequestProperty("Range", "bytes=" + offset + "-");
+            int code = connection.getResponseCode();
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                String location = connection.getHeaderField("Location");
+                connection.disconnect();
+                if (redirects >= 5 || location == null) throw new Exception("Too many or invalid redirects");
+                url = new URL(url, location);
+                continue;
+            }
+            String range = connection.getHeaderField("Content-Range");
+            if (offset > 0 && (code != 206 || range == null || !range.startsWith("bytes " + offset + "-"))) {
+                connection.disconnect();
+                throw new Exception("The connection stalled and this APK server cannot resume downloads");
+            }
+            if (offset == 0 && code != 200) {
+                connection.disconnect();
+                throw new Exception("APK server returned HTTP " + code);
+            }
+            return connection;
+        }
     }
 
     private static void write(File target, String state, long bytes, String message, String hash, String packageName) {
