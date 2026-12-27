@@ -143,10 +143,10 @@ test('direct Android requires WebGL and does not offer a Wayland software fallba
 	expect(document.getElementById('graphics-fallback')).toBeNull();
 });
 
-test('setup starts with a labeled mock preview and leaves the Android workspace hidden', () => {
+test('setup starts without a mock Android screen and leaves the Android workspace hidden', () => {
 	expect(document.querySelector('main')?.getAttribute('aria-label')).toBe('Set up Android');
 	expect(document.querySelector<HTMLElement>('.welcome')?.hidden).toBe(false);
-	expect(document.querySelector('.phone-preview')?.textContent).toContain('Illustrative preview');
+	expect(document.querySelector('.phone-preview')).toBeNull();
 	expect(document.querySelector<HTMLElement>('.device-area')?.hidden).toBe(true);
 	expect(document.querySelector<HTMLInputElement>('input[value="medium"]')?.checked).toBe(true);
 });

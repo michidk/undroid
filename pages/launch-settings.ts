@@ -3,9 +3,9 @@
 import { androidCpuCounts, androidDisplayOptions } from '../guest/android/performance.ts';
 
 export const performancePresets = [
-	{ id: 'low', name: 'Low', cpus: '1', display: 'small', graphics: 'webgl', detail: '1 core · 240 × 426', description: 'Less load on your computer.' },
-	{ id: 'medium', name: 'Medium', cpus: '2', display: 'standard', graphics: 'webgl', detail: '2 cores · 360 × 640', description: 'A balanced place to start.' },
-	{ id: 'high', name: 'High', cpus: '4', display: 'standard', graphics: 'webgl', detail: '4 cores · 360 × 640', description: 'More CPU capacity for Android.' },
+	{ id: 'low', name: 'Low', cpus: '1', display: 'small', graphics: 'webgl', detail: '1 core · 240 × 426' },
+	{ id: 'medium', name: 'Medium', cpus: '2', display: 'standard', graphics: 'webgl', detail: '2 cores · 360 × 640' },
+	{ id: 'high', name: 'High', cpus: '4', display: 'standard', graphics: 'webgl', detail: '4 cores · 360 × 640' },
 ] as const;
 export function selectedPreset(cpus: string, display: string, graphics: string) {
 	return performancePresets.find(preset => preset.cpus === cpus && preset.display === display && preset.graphics === graphics)?.id ?? 'custom';

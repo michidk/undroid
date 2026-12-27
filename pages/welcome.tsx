@@ -1,33 +1,28 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Michael Lohr <michael@lohr.dev>
 import { useEffect, useState } from 'react';
-import { ArrowRight, Check, Copy, Files, Globe2, Grid2X2, Settings2, Signal, Upload, Wifi } from 'lucide-react';
+import { Check, Copy } from 'lucide-react';
 import { Button } from './components/ui/button';
 import { Input } from './components/ui/input';
 import { Label } from './components/ui/label';
 import { NativeSelect, NativeSelectOption } from './components/ui/native-select';
 import { performancePresets, selectedPreset, localRelay, localWispCommand, windowsWispCommand, browserLaunchSettings } from './launch-settings';
 
+const requirements = [
+	['Browser', 'A current Chrome or Chromium browser.'],
+	['Resources', 'Serious CPU power and 2 GiB of memory.'],
+	['Startup', 'Can take several minutes. Keep this tab visible.'],
+	['Apps', 'ARM64 and universal APKs. App compatibility varies.'],
+	['Internet', 'Through a WISP relay, or offline.'],
+	['Device', 'Simulated theme, clock and battery.'],
+] as const;
+
 export function Welcome({ hidden }: { hidden: boolean }) {
 	return <section className="welcome" hidden={hidden} aria-labelledby="welcome-title">
-		<div className="welcome-copy">
-			<h1 id="welcome-title">A real Android.<br /><span>Inside your browser.</span></h1>
-			<p className="welcome-description">Boot Android 17, install an APK, and see what your app can do. Everything runs locally in this tab.</p>
-			<p className="welcome-explanation">Under the hood: a real Linux kernel in WebAssembly, Android’s app framework, and WebGL graphics. This takes serious CPU power and 2 GiB of memory. Startup can take several minutes.</p>
-			<ul className="welcome-capabilities"><li><Upload />Try your own APKs</li><li><Globe2 />Connect apps to the internet</li><li><Settings2 />Simulate device conditions</li></ul>
-			<p className="welcome-compatibility">Use a current Chrome or Chromium browser. ARM64 and universal APKs are supported; app compatibility varies.</p>
-		</div>
-		<figure className="phone-preview">
-			<div className="preview-phone" aria-label="Illustrative Android home screen">
-				<div className="preview-status"><span>9:41</span><span><Signal /><Wifi /><span className="preview-battery" /></span></div>
-				<div className="preview-wallpaper" aria-hidden="true" />
-				<div className="preview-clock">9:41<small>Your next app starts here.</small></div>
-				<div className="preview-search"><Globe2 />Search your Android<span>+</span></div>
-				<div className="preview-apps">{[{ icon: Settings2, name: 'Settings' }, { icon: Files, name: 'Files' }, { icon: Grid2X2, name: 'Apps' }, { icon: Upload, name: 'Your APK' }].map(({ icon: Icon, name }) => <div key={name}><span><Icon /></span><small>{name}</small></div>)}</div>
-				<div className="preview-navigation" aria-hidden="true"><span /> <span /> <span /></div>
-			</div>
-			<figcaption>Illustrative preview · Android starts when you launch</figcaption>
-		</figure>
+		<h1 id="welcome-title">Android 17 in a browser tab</h1>
+		<p className="welcome-description">Boot Android 17, install an APK, and see what your app can do. Everything runs locally in this tab.</p>
+		<p className="welcome-explanation">Undroid runs a real Linux kernel in WebAssembly, with Android’s app framework and WebGL graphics on top.</p>
+		<dl className="welcome-requirements">{requirements.map(([term, detail]) => <div key={term}><dt>{term}</dt><dd>{detail}</dd></div>)}</dl>
 	</section>;
 }
 
@@ -42,30 +37,30 @@ export function PerformancePresets() {
 		for (const control of controls) control?.addEventListener('change', update);
 		return () => { for (const control of controls) control?.removeEventListener('change', update); };
 	}, []);
-	return <fieldset className="performance-presets"><legend>Performance</legend><p>Choose how much CPU Android can use.</p>
-		{performancePresets.map(preset => <label key={preset.id} className="performance-option" data-selected={selected === preset.id}>
-			<Input type="radio" name="performance-preset" value={preset.id} checked={selected === preset.id} onChange={() => {
+	return <fieldset className="performance-presets"><legend>Performance</legend>
+		<div className="performance-options">{performancePresets.map(preset => <label key={preset.id} className="performance-option">
+			<input type="radio" name="performance-preset" value={preset.id} checked={selected === preset.id} onChange={() => {
 				for (const [id, value] of [['cpu-mode', preset.cpus], ['display-mode', preset.display], ['graphics-mode', preset.graphics]] as const) {
 					const control = document.getElementById(id);
 					if (control instanceof HTMLSelectElement) { control.value = value; control.dispatchEvent(new Event('change', { bubbles: true })); }
 				}
 			}} />
-			<span><strong>{preset.name}{preset.id === 'medium' && <small>Recommended</small>}</strong><span>{preset.detail}</span><small>{preset.description}</small></span>
-		</label>)}
-		<p className="preset-note" aria-live="polite">{selected === 'custom' ? 'Custom configuration. Your advanced settings are in use.' : 'WebGL on · 2 GiB RAM in every mode. More cores use more host CPU.'}</p>
+			<strong>{preset.name}</strong><span>{preset.detail}</span>{preset.id === 'medium' && <small>Default</small>}
+		</label>)}</div>
+		<p className="preset-note" aria-live="polite">{selected === 'custom' ? 'Custom configuration. Your advanced settings are in use.' : 'More cores use more host CPU. Every profile uses WebGL and 2 GiB of RAM.'}</p>
 	</fieldset>;
 }
 
 export function LaunchAction() {
-	return <div className="launch-action"><Button id="launch" size="lg"><ArrowRight />Launch Android</Button><Button id="copy-config" type="button" variant="outline" className="mt-2.5"><Copy />Copy configuration link</Button><p id="config-link-message" role="status" aria-live="polite" /><p>Starts a real Android session on your computer.<br />Keep this tab visible while it boots. Your last working setup is remembered.</p><p id="launch-error" role="alert" hidden /></div>;
+	return <div className="launch-action"><Button id="launch" size="lg">Launch Android</Button><Button id="copy-config" type="button" variant="outline">Copy configuration link</Button><p id="config-link-message" role="status" aria-live="polite" /><p>Keep this tab visible while Android boots. Your last working setup is remembered.</p><p id="launch-error" role="alert" hidden /></div>;
 }
 
 export function StartupTarget() {
 	const initialUrl = new URLSearchParams(location.search).get('apk');
 	const [app, setApp] = useState(initialUrl !== null);
-	return <div className="space-y-3 border-b border-border py-4">
-		<div className="flex items-center justify-between gap-4"><Label htmlFor="launch-target">Start with</Label>
-		<NativeSelect id="launch-target" className="min-w-[155px]" defaultValue={app ? 'app' : 'desktop'} onChange={event => setApp(event.target.value === 'app')}>
+	return <div className="space-y-3 border-b border-border py-5">
+		<div className="space-y-2"><Label htmlFor="launch-target">Start with</Label>
+		<NativeSelect id="launch-target" defaultValue={app ? 'app' : 'desktop'} onChange={event => setApp(event.target.value === 'app')}>
 			<NativeSelectOption value="desktop">Home screen</NativeSelectOption>
 			<NativeSelectOption value="app">An app</NativeSelectOption>
 		</NativeSelect></div>
